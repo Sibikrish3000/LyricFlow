@@ -1,5 +1,8 @@
 //! `lyricflow-gui`: lyrics floating over the desktop, a menu-bar icon and a settings window.
 
+// No console window behind the pop-over on Windows.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod control;
 mod fonts;
 #[cfg(target_os = "macos")]
@@ -41,7 +44,20 @@ fn asked(args: impl Iterator<Item = String>) -> anyhow::Result<Option<control::R
     Ok(asked)
 }
 
+/// A windowed program has no console of its own, so `--help` and errors borrow the one it was started from.
+#[cfg(windows)]
+fn attach_console() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn AttachConsole(process: u32) -> i32;
+    }
+    // SAFETY: takes no pointers; it fails harmlessly when there is no parent console.
+    unsafe { AttachConsole(u32::MAX) };
+}
+
 fn main() -> anyhow::Result<()> {
+    #[cfg(windows)]
+    attach_console();
     if std::env::args().any(|a| a == "--help" || a == "-h") {
         println!("{USAGE}");
         return Ok(());

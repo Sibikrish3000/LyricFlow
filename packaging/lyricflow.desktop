@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=LyricFlow
+Comment=Word-by-word lyrics for whatever is playing
+Exec=lyricflow-gui
+Terminal=false
+Categories=AudioVideo;Audio;

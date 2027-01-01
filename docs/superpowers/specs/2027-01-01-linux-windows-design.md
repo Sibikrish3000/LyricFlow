@@ -13,7 +13,7 @@
 
 ## Non-goals
 
-- Installers, packages (AUR, Flatpak, MSI) and autostart.
+- AUR, Flatpak and MSI packages, and autostart. (CI, and `.deb`, `.tar.gz` and zip releases, were added later at the user's request: `.github/workflows`, `packaging`.)
 - A GNOME Shell extension (approach C).
 - Playing music.
 - Staying above full-screen apps where the system does not allow it (GNOME on Wayland, exclusive full-screen games on Windows).
@@ -36,7 +36,7 @@ Both implement the existing `PlayerSource` trait in `lyricflow-core/src/player/`
 
 **Linux (`zbus`, MPRIS).** Watches every `org.mpris.MediaPlayer2.*` name on the session bus. The one shown is the one playing; among several, the one that started most recently; with none playing, the last one shown. MPRIS does not announce position, so it is read on every change and `Seeked` signal, and every few seconds while playing. The app id is the player's `DesktopEntry`, else its `Identity`, else the bus name without the `.instance…` suffix: browsers and Electron apps often share a `chromium` bus name, and one "Always" must not cover several of them. `playerctld` is ignored, and so is a browser-integration player that repeats a browser already listed. Phone playback mirrored by KDE Connect counts as an unknown app, so it is asked about once. (Builder's call.)
 
-**Windows (`windows` crate, SMTC).** Follows the system's current session and its media, playback and timeline events. The position is corrected by how long ago the timeline was updated. The app id is the session's source app id.
+**Windows (`windows` crate, SMTC).** Asks the system's current session for its media, playback and timeline four times a second. The position is corrected by how long ago the timeline was updated. The app id is the session's source app id.
 
 Each platform gets its own list of music apps (looked up without asking) and browsers (ask once), as on macOS. When a player reports no position, there is no way to know the current line. The lyrics are treated as untimed: the terminal app shows them to scroll by hand, and the pop-over says they can't follow the song. (Builder's call.)
 
