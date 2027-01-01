@@ -37,6 +37,8 @@ fn main() -> anyhow::Result<()> {
         .with_decorations(false)
         .with_transparent(true)
         .with_has_shadow(false)
+        // The system would let any edge be dragged. The width has its own handle.
+        .with_resizable(false)
         .with_always_on_top()
         .with_active(false)
         .with_taskbar(false)
@@ -303,7 +305,8 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(passthrough));
         }
         let size = overlay::size(&self.draft.overlay, self.draft.romanize, self.draft.translate);
-        if size != self.size {
+        let is = ctx.input(|i| i.viewport().inner_rect).map(|r| r.size());
+        if size != self.size || is.is_some_and(|is| (is - size).abs().max_elem() > 1.0) {
             self.size = size;
             self.screens_checked = None;
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));

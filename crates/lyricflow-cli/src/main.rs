@@ -21,6 +21,9 @@ const JSON_VERSION: u32 = 1;
 struct Args {
     #[command(subcommand)]
     command: Option<Cmd>,
+    /// Say on stderr what goes wrong along the way
+    #[arg(short, long, global = true)]
+    verbose: bool,
 }
 
 #[derive(Subcommand)]
@@ -45,7 +48,8 @@ enum Cmd {
         /// Write here instead of printing
         #[arg(short, long)]
         output: Option<PathBuf>,
-        /// Add romanization. Anything but Japanese is sent to an online service
+        /// Add romanization. Anything but Japanese is sent to an online service. The first
+        /// time, Japanese downloads a dictionary of 10 MB
         #[arg(long)]
         romanize: bool,
         /// Add a translation, such as `en`. Sends the lyrics to an online service
@@ -58,7 +62,12 @@ enum Cmd {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    match Args::parse().command {
+    let args = Args::parse();
+    // In the terminal UI it would be written over the lyrics.
+    if args.verbose && args.command.is_some() && log::set_logger(&Stderr).is_ok() {
+        log::set_max_level(log::LevelFilter::Debug);
+    }
+    match args.command {
         None => tui::run(Engine::builder().start()?).await,
         Some(Cmd::Now { json }) => now(json).await,
         Some(Cmd::Watch { json }) => tokio::select! {
@@ -71,6 +80,22 @@ async fn main() -> anyhow::Result<()> {
             print(&format!("# {}\n{}", path.display(), Settings::load(&path)?.to_toml()?))
         }
     }
+}
+
+struct Stderr;
+
+impl log::Log for Stderr {
+    fn enabled(&self, m: &log::Metadata) -> bool {
+        m.target().starts_with("lyricflow")
+    }
+
+    fn log(&self, r: &log::Record) {
+        if self.enabled(r.metadata()) {
+            eprintln!("{}: {}", r.level().as_str().to_lowercase(), r.args());
+        }
+    }
+
+    fn flush(&self) {}
 }
 
 /// Being asked to stop, so that the helper is stopped too.

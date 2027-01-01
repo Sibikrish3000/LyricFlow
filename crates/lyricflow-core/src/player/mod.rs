@@ -76,6 +76,8 @@ const MUSIC_APPS: &[&str] = &[
     "sh.cider.genten.mac",
     "tv.plex.plexamp",
     "com.github.th-ch.youtube-music",
+    // aeri
+    "io.github.grapedjuice.ytm-rs",
 ];
 
 const BROWSERS: &[&str] = &[
