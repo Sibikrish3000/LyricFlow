@@ -252,26 +252,32 @@ mod tests {
         }
         #[zbus(property)]
         fn position(&self) -> i64 {
-            1_500_000
+            if std::env::var_os("LYRICFLOW_FAKE").is_some() { 60_000_000 } else { 1_500_000 }
         }
         #[zbus(property)]
         fn metadata(&self) -> HashMap<&str, Variant<'_>> {
+            // "Title;Artist;seconds" from docker/x11-smoke.sh, to have real lyrics on screen.
+            let real = std::env::var("LYRICFLOW_FAKE").unwrap_or_default();
+            let mut real = real.split(';').map(str::to_owned);
+            let title = real.next().filter(|t| !t.is_empty()).unwrap_or_else(|| "Song".into());
+            let artist = real.next().unwrap_or_else(|| "Band".into());
+            let seconds: i64 = real.next().and_then(|n| n.parse().ok()).unwrap_or(200);
             HashMap::from([
-                ("xesam:title", Variant::from("Song")),
-                ("xesam:artist", Variant::from(vec!["Band"])),
-                ("mpris:length", Variant::from(200_000_000_i64)),
+                ("xesam:title", Variant::from(title)),
+                ("xesam:artist", Variant::from(vec![artist])),
+                ("mpris:length", Variant::from(seconds * 1_000_000)),
                 ("mpris:trackid", Variant::from(ObjectPath::from_static_str_unchecked("/track/1"))),
             ])
         }
     }
 
-    struct Root;
+    struct Root(&'static str);
 
     #[interface(name = "org.mpris.MediaPlayer2")]
     impl Root {
         #[zbus(property)]
         fn identity(&self) -> &str {
-            "Fake"
+            self.0
         }
     }
 
@@ -289,7 +295,7 @@ mod tests {
         assert_eq!(next(&mut got).await, PlayerEvent::Nothing);
 
         let told = Told::default();
-        let player = zbus::connection::Builder::session().serve_at(PATH, Root).serve_at(PATH, Fake(told.clone()));
+        let player = zbus::connection::Builder::session().serve_at(PATH, Root("Fake")).serve_at(PATH, Fake(told.clone()));
         let player = player.name("org.mpris.MediaPlayer2.fake").build().await.unwrap();
 
         loop {
@@ -306,5 +312,17 @@ mod tests {
 
         drop(player);
         while next(&mut got).await != PlayerEvent::Nothing {}
+    }
+
+    /// A music app for docker/x11-smoke.sh to look at; does nothing when run otherwise.
+    #[tokio::test]
+    #[ignore = "serves a player for a minute"]
+    async fn serve_a_song_for_screenshots() {
+        if std::env::var_os("LYRICFLOW_FAKE").is_none() {
+            return;
+        }
+        let player = zbus::connection::Builder::session().serve_at(PATH, Root("spotify")).serve_at(PATH, Fake(Told::default()));
+        let _player = player.name("org.mpris.MediaPlayer2.fake").build().await.unwrap();
+        tokio::time::sleep(Duration::from_secs(60)).await;
     }
 }
