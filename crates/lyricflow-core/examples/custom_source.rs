@@ -5,8 +5,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use async_trait::async_trait;
-use lyricflow_core::{Engine, Fit, Found, LyricSource, Track, now_ms, parse};
+use lyricflow_core::{Engine, Fit, Found, LyricSource, Track, async_trait, now_ms, parse, reqwest};
 
 struct Folder(PathBuf);
 

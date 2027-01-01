@@ -5,6 +5,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository = "https://github.com/Sibikrish3000/LyricFlow"
+readme = "README.md"
+keywords = ["lyrics", "karaoke", "now-playing", "mpris", "romanization"]
+categories = ["multimedia", "api-bindings"]
 
 [dependencies]
 anyhow.workspace = true

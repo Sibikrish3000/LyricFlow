@@ -31,6 +31,10 @@ pub mod settings;
 pub mod sources;
 mod store;
 
+/// What [`LyricSource`], [`PlayerSource`] and [`Translator`] are written with, so the versions match.
+pub use async_trait::async_trait;
+pub use reqwest;
+
 pub use clock::Clock;
 pub use engine::{Command, Engine, State, Status};
 pub use language::{Extra, Translator};
