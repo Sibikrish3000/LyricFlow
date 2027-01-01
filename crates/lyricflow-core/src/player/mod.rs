@@ -6,8 +6,8 @@ mod linux;
 mod mac;
 #[cfg(any(target_os = "linux", test))]
 mod pick;
-#[cfg(windows)]
-mod windows;
+#[cfg(any(windows, test))]
+mod win;
 
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
@@ -52,7 +52,7 @@ pub fn system() -> Box<dyn PlayerSource> {
     #[cfg(target_os = "linux")]
     return Box::new(linux::NowPlaying);
     #[cfg(windows)]
-    return Box::new(windows::NowPlaying);
+    return Box::new(win::NowPlaying);
     #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     return Box::new(Unsupported);
 }
