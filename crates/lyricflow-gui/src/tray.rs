@@ -155,7 +155,7 @@ mod system {
 
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
             // ARGB, where `icon_rgba` is RGBA.
-            let data = icon_rgba(32).chunks_exact(4).flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
+            let data = icon_rgba(32).as_chunks::<4>().0.iter().flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
             vec![ksni::Icon { width: 32, height: 32, data }]
         }
 
@@ -221,7 +221,7 @@ mod tests {
     fn the_icon_has_something_on_it() {
         let icon = icon_rgba(32);
         assert_eq!(icon.len(), 32 * 32 * 4);
-        let white = icon.chunks_exact(4).filter(|p| p[3] == 255).count();
+        let white = icon.as_chunks::<4>().0.iter().filter(|p| p[3] == 255).count();
         assert!((100..600).contains(&white), "{white}");
     }
 }
