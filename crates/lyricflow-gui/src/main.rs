@@ -1,10 +1,14 @@
 //! `lyricflow-gui`: lyrics floating over the desktop, a menu-bar icon and a settings window.
 
+mod control;
 mod fonts;
 #[cfg(target_os = "macos")]
 mod mac;
 mod overlay;
 mod settings;
+mod tray;
+#[cfg(target_os = "linux")]
+mod x11;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -20,12 +24,46 @@ const CHECK_SCREENS: Duration = Duration::from_secs(3);
 /// The strip at the right edge that changes the width.
 const GRIP: f32 = 14.0;
 
+const USAGE: &str = "Usage: lyricflow-gui [--settings | --quit]
+  --settings  open the settings, starting LyricFlow if it isn't running
+  --quit      stop the running one";
+
+/// What was asked for on the command line.
+fn asked(args: impl Iterator<Item = String>) -> anyhow::Result<Option<control::Request>> {
+    let mut asked = None;
+    for a in args {
+        asked = Some(match a.as_str() {
+            "--settings" => control::Request::Settings,
+            "--quit" => control::Request::Quit,
+            _ => anyhow::bail!("unknown option {a}\n{USAGE}"),
+        });
+    }
+    Ok(asked)
+}
+
 fn main() -> anyhow::Result<()> {
+    if std::env::args().any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let asked = asked(std::env::args().skip(1))?;
     // Without a Dock icon it is easy to start it twice.
     let path = Settings::default_path()?;
-    std::fs::create_dir_all(path.parent().expect("it is in a folder"))?;
+    let dir = path.parent().expect("it is in a folder").to_path_buf();
+    std::fs::create_dir_all(&dir)?;
     let running = std::fs::File::create(path.with_file_name("gui.lock"))?;
-    anyhow::ensure!(running.try_lock().is_ok(), "lyricflow-gui is already running. Look for ♪ in the menu bar");
+    if running.try_lock().is_err() {
+        match asked {
+            Some(request) => return Ok(control::send(&dir, request)?),
+            None => anyhow::bail!("lyricflow-gui is already running. Open its settings with --settings"),
+        }
+    }
+    if asked == Some(control::Request::Quit) {
+        println!("lyricflow-gui isn't running");
+        return Ok(());
+    }
+    // One left over from before isn't for this run.
+    control::take(&dir);
 
     let runtime = tokio::runtime::Runtime::new()?;
     let engine = {
@@ -52,10 +90,26 @@ fn main() -> anyhow::Result<()> {
             use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
             b.with_activation_policy(ActivationPolicy::Accessory).with_activate_ignoring_other_apps(false);
         })),
+        // Wayland won't let a window place itself or stay on top, so go through XWayland.
+        #[cfg(target_os = "linux")]
+        event_loop_builder: Some(Box::new(|b| {
+            use winit::platform::x11::EventLoopBuilderExtX11;
+            if std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty()) {
+                b.with_x11();
+            }
+        })),
         ..Default::default()
     };
     let handle = runtime.handle().clone();
-    eframe::run_native("lyricflow-gui", options, Box::new(move |cc| Ok(Box::new(App::new(cc, engine, &handle)?)))).map_err(|e| anyhow::anyhow!("{e}"))
+    let open_settings = asked == Some(control::Request::Settings);
+    let app: eframe::AppCreator = Box::new(move |cc| {
+        let mut app = App::new(cc, engine, &handle, dir)?;
+        if open_settings {
+            app.open(settings::Page::Display);
+        }
+        Ok(Box::new(app))
+    });
+    eframe::run_native("lyricflow-gui", options, app).map_err(|e| anyhow::anyhow!("{e}"))
 }
 
 struct App {
@@ -75,12 +129,15 @@ struct App {
     dragged: bool,
     font: Option<String>,
     font_names: Vec<String>,
-    #[cfg(target_os = "macos")]
-    menu: mac::Menu,
+    /// `None` where there is nowhere to put an icon.
+    menu: Option<tray::Menu>,
+    requests: std::sync::mpsc::Receiver<control::Request>,
+    /// Whether windows can be see-through. Only plain X11 can say no.
+    composited: bool,
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>, engine: Engine, runtime: &tokio::runtime::Handle) -> anyhow::Result<Self> {
+    fn new(cc: &eframe::CreationContext<'_>, engine: Engine, runtime: &tokio::runtime::Handle, dir: std::path::PathBuf) -> anyhow::Result<Self> {
         let state = engine.state();
         let settings = state.borrow().settings.clone();
         let mut fonts = fonts::System::load();
@@ -102,6 +159,20 @@ impl App {
         if let Some(w) = cc.winit_window() {
             mac::float(w);
         }
+        let (asks, requests) = std::sync::mpsc::channel();
+        let ctx = cc.egui_ctx.clone();
+        runtime.spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                if let Some(request) = control::take(&dir) {
+                    if asks.send(request).is_err() {
+                        return;
+                    }
+                    ctx.request_repaint_of(ViewportId::ROOT);
+                }
+            }
+        });
+        let menu = tray::Menu::new(&cc.egui_ctx, runtime).inspect_err(|e| eprintln!("lyricflow-gui: no tray icon: {e:#}")).ok();
         Ok(Self {
             engine,
             state,
@@ -117,8 +188,12 @@ impl App {
             passthrough: true,
             dragged: false,
             font_names: fonts.names(),
-            #[cfg(target_os = "macos")]
-            menu: mac::Menu::new(&cc.egui_ctx)?,
+            menu,
+            requests,
+            #[cfg(target_os = "linux")]
+            composited: x11::composited(),
+            #[cfg(not(target_os = "linux"))]
+            composited: true,
         })
     }
 
@@ -146,10 +221,15 @@ impl App {
         self.engine.send(Command::edit(move |s| merge(s, &before, &after)));
     }
 
-    #[cfg(target_os = "macos")]
     fn menu_clicks(&mut self, ctx: &egui::Context, s: &State) {
-        use mac::Item;
-        while let Some(item) = self.menu.clicked() {
+        use tray::Item;
+        while let Ok(request) = self.requests.try_recv() {
+            match request {
+                control::Request::Settings => self.open(settings::Page::Display),
+                control::Request::Quit => ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close),
+            }
+        }
+        while let Some(item) = self.menu.as_ref().and_then(|m| m.clicked()) {
             match item {
                 Item::Visible => self.draft.overlay.visible = !self.draft.overlay.visible,
                 Item::Locked => self.draft.overlay.locked = !self.draft.overlay.locked,
@@ -162,7 +242,9 @@ impl App {
                 Item::Quit => ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close),
             }
         }
-        self.menu.show(&self.draft, s);
+        if let Some(menu) = &mut self.menu {
+            menu.show(&self.draft, s);
+        }
     }
 
     fn open(&mut self, page: settings::Page) {
@@ -263,7 +345,6 @@ impl eframe::App for App {
         let s = self.state.borrow_and_update().clone();
         self.sync_settings(&s);
         let before = self.draft.clone();
-        #[cfg(target_os = "macos")]
         self.menu_clicks(ctx, &s);
         self.save_settings(ctx, &before);
     }
@@ -293,7 +374,13 @@ impl eframe::App for App {
                     self.drag(ui);
                 }
                 let sample = (placing && overlay::words(&s).is_none()).then(|| overlay::sample(now));
-                overlay::draw(ui.painter(), ui.max_rect(), sample.as_ref().unwrap_or(&s), &self.draft.overlay, now);
+                let mut look = self.draft.overlay.clone();
+                if !self.composited {
+                    // Nothing can show through, so it is solid rather than black where clear.
+                    let [r, g, b, _] = look.background;
+                    look.background = [r, g, b, 255];
+                }
+                overlay::draw(ui.painter(), ui.max_rect(), sample.as_ref().unwrap_or(&s), &look, now);
                 if let Some(d) = sample.as_ref().unwrap_or(&s).moves_in(now) {
                     ctx.request_repaint_after(d);
                 }
@@ -353,6 +440,14 @@ fn merge(to: &mut Settings, before: &Settings, after: &Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn options_are_understood() {
+        let ask = |a: &[&str]| asked(a.iter().map(|a| a.to_string()));
+        assert_eq!(ask(&[]).unwrap(), None);
+        assert_eq!(ask(&["--quit"]).unwrap(), Some(control::Request::Quit));
+        assert!(ask(&["--help-me"]).is_err());
+    }
 
     #[test]
     fn a_drag_lasts_until_the_button_is_let_go() {

@@ -21,3 +21,14 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSResponder", "NSView", "NSWindow"] }
 raw-window-handle = "0.6"
 tray-icon = { version = "0.29", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+tray-icon = { version = "0.29", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["x11", "wayland"] }
+# The tray over D-Bus, without GTK.
+ksni = { version = "0.4", default-features = false, features = ["tokio"] }
+raw-window-handle = "0.6"
+x11rb = "0.13"
+
