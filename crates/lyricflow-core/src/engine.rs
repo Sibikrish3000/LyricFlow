@@ -68,7 +68,8 @@ impl State {
 
     /// Whether the lyrics should follow the song.
     pub fn synced(&self) -> bool {
-        (!self.timing_off || self.song.trust_timing) && self.lyrics.as_ref().is_some_and(|l| l.timing() > Timing::Plain)
+        let followable = !self.track.as_ref().is_some_and(|t| t.no_position);
+        followable && (!self.timing_off || self.song.trust_timing) && self.lyrics.as_ref().is_some_and(|l| l.timing() > Timing::Plain)
     }
 
     /// How long until the lyrics look different: zero while a word is being sung, `None` when
@@ -710,6 +711,16 @@ mod tests {
         r.play("One", MUSIC, 0.0).await;
         r.until("cached", |s| text(s) == Some("by word")).await;
         assert_eq!((a.asked.load(Ordering::SeqCst), b.asked.load(Ordering::SeqCst)), (1, 1));
+    }
+
+    #[tokio::test]
+    async fn without_a_position_the_lyrics_are_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = rig(dir.path(), &[source("a", |_| Ok(Some((WORD, Fit::Full(3.0)))))]);
+        let track = Track { title: "One".into(), artist: "Nola Reyes".into(), app_id: MUSIC.into(), no_position: true, ..Default::default() };
+        r.player.send(PlayerEvent::Playing { track, elapsed_ms: 0.0, measured_ms: now_ms(), rate: 1.0 }).await.unwrap();
+        let s = r.until("lyrics", |s| s.status == Status::Ready).await;
+        assert!(!s.synced());
     }
 
     #[tokio::test]

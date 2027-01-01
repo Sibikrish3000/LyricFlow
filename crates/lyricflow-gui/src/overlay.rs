@@ -161,6 +161,7 @@ fn message(s: &State) -> &str {
         Status::Offline => "No lyric service can be reached",
         Status::AppOff => "Lyrics are off for this app",
         Status::PlayerError(e) => e,
+        Status::Ready if s.track.as_ref().is_some_and(|t| t.no_position) => "This player doesn't say where it is, so the lyrics can't follow",
         Status::Ready if s.timing_off => "Timing may be off. Follow anyway from ♪ in the menu bar",
         Status::Ready => "These lyrics have no timing",
         Status::Idle | Status::NeedsPermission => "",

@@ -185,6 +185,7 @@ fn decode(line: &str, now_ms: f64) -> Option<PlayerEvent> {
             duration_ms: p.duration_micros.filter(|d| d.is_finite() && *d > 0.0).map(|d| (d / 1000.0) as u64),
             browser: is_browser(&app_id),
             app_id,
+            no_position: false,
         },
         elapsed_ms: p.elapsed_time_micros.unwrap_or(0.0) / 1000.0,
         measured_ms: p.timestamp_epoch_micros.map_or(now_ms, |t| t / 1000.0),

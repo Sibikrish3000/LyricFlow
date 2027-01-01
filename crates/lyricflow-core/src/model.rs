@@ -16,6 +16,9 @@ pub struct Track {
     pub app_id: String,
     /// Titles from browsers are video titles and need cleaning.
     pub browser: bool,
+    /// The player doesn't say how far in the song is, so lyrics can't follow it.
+    #[serde(default)]
+    pub no_position: bool,
 }
 
 /// A sung word or syllable. A space after it is part of `text`.
