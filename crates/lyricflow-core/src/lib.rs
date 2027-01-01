@@ -36,7 +36,7 @@ pub use language::{Extra, Translator};
 pub use matching::Fit;
 pub use model::{Line, Lyrics, Timing, Track, Word};
 pub use player::{PlayerCommand, PlayerEvent, PlayerSource};
-pub use settings::{Overlay, Settings};
+pub use settings::{Overlay, Settings, Terminal};
 pub use sources::{Found, LyricSource};
 pub use store::SongPrefs;
 

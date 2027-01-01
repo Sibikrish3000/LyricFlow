@@ -7,7 +7,9 @@ use lyricflow_core::{Command, Engine, PlayerCommand, State, Status, now_ms};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use tokio::sync::mpsc;
 
-use crate::render::{Mode, Palette, View, draw};
+use crate::options::{Page, Row};
+use crate::render::{Mode, View, draw};
+use crate::theme::Depth;
 
 /// Between frames while a word is being filled.
 const FRAME: Duration = Duration::from_millis(33);
@@ -35,14 +37,17 @@ pub async fn run(engine: Engine) -> anyhow::Result<()> {
 
 async fn show(terminal: &mut ratatui::DefaultTerminal, engine: &Engine, mut keys: mpsc::UnboundedReceiver<Event>) -> anyhow::Result<()> {
     let mut state = engine.state();
-    let mut view = View { palette: Palette::detect(), ..View::default() };
+    let mut view = View { depth: Depth::detect(), ..View::default() };
     let mut song = None;
     loop {
         let s = state.borrow_and_update().clone();
         if song != s.track {
             song = s.track.clone();
             view.cursor = None;
-            view.mode = Mode::Lyrics;
+            // These are about the song that is over.
+            if matches!(view.mode, Mode::Sources(_) | Mode::Search { .. }) {
+                view.mode = Mode::Lyrics;
+            }
         }
         let now = now_ms();
         terminal.draw(|f| draw(f, &s, &view, now))?;
@@ -100,6 +105,46 @@ fn key(k: KeyEvent, s: &Arc<State>, view: &mut View, now: f64, send: impl Fn(Com
             }
             _ => view.mode = Mode::Lyrics,
         },
+        Mode::Settings(page, at) => {
+            let rows = page.rows(&s.settings);
+            let last = rows.len().saturating_sub(1);
+            *at = (*at).min(last);
+            let row = rows.get(*at);
+            let shift = k.modifiers.contains(KeyModifiers::SHIFT);
+            let up = match k.code {
+                KeyCode::Char('K') => Some(true),
+                KeyCode::Char('J') => Some(false),
+                KeyCode::Up if shift => Some(true),
+                KeyCode::Down if shift => Some(false),
+                _ => None,
+            };
+            if let Some(up) = up {
+                if let Some(c) = row.and_then(|r| r.shift(if up { -1 } else { 1 })) {
+                    send(c);
+                    // Stays on the source moved, which goes no further than the others.
+                    let to = if up { *at - 1 } else { *at + 1 };
+                    if let Some(Row::Source(_)) = rows.get(to) {
+                        *at = to;
+                    }
+                }
+                return true;
+            }
+            match k.code {
+                KeyCode::Up | KeyCode::Char('k') => *at = at.saturating_sub(1),
+                KeyCode::Down | KeyCode::Char('j') => *at = (*at + 1).min(last),
+                KeyCode::Tab | KeyCode::BackTab => view.mode = Mode::Settings(page.turn(if k.code == KeyCode::Tab { 1 } else { -1 }), 0),
+                // Not a value to step through.
+                KeyCode::Left | KeyCode::Right if row == Some(&Row::Clear) => {}
+                KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') | KeyCode::Enter => {
+                    if let Some(r) = row {
+                        send(r.change(if k.code == KeyCode::Left { -1 } else { 1 }));
+                    }
+                }
+                KeyCode::Backspace | KeyCode::Delete => row.and_then(|r| r.forget()).into_iter().for_each(send),
+                KeyCode::Esc | KeyCode::Char('q' | ',') => view.mode = Mode::Lyrics,
+                _ => {}
+            }
+        }
         Mode::Search { fields, at } => match k.code {
             KeyCode::Esc => view.mode = Mode::Lyrics,
             KeyCode::Tab | KeyCode::Up | KeyCode::Down => *at = 1 - *at,
@@ -164,6 +209,7 @@ fn lyrics_key(code: KeyCode, s: &Arc<State>, view: &mut View, now: f64, send: im
                 view.mode = Mode::Search { fields: [t.title.clone(), t.artist.clone()], at: 0 };
             }
         }
+        KeyCode::Char(',') => view.mode = Mode::Settings(Page::default(), 0),
         KeyCode::Char('R') => send(Command::Research),
         KeyCode::Char('a') if s.status == Status::AppOff => return allow(true, send),
         KeyCode::Char('?' | 'h') => view.mode = Mode::Help,
@@ -229,6 +275,30 @@ mod tests {
         let (mut v, s) = (View::default(), state());
         let sent = press(&mut v, &s, &[KeyCode::Char('/'), KeyCode::Char('q'), KeyCode::Tab, KeyCode::Backspace, KeyCode::Enter]);
         assert!(matches!(&sent[..], [Command::Search { title, artist }] if title == "Oneq" && artist == "Tw"));
+    }
+
+    #[test]
+    fn settings_are_changed_with_the_arrows() {
+        let (mut v, s) = (View::default(), state());
+        let sent = press(&mut v, &s, &[KeyCode::Char(','), KeyCode::Down, KeyCode::Right]);
+        let mut settings = s.settings.clone();
+        for c in sent {
+            let Command::Edit(change) = c else { panic!("not an edit") };
+            change(&mut settings);
+        }
+        assert!(settings.terminal.centered);
+        // The second page's first source, moved down, stays selected.
+        let sent = press(&mut v, &s, &[KeyCode::Tab, KeyCode::Down, KeyCode::Char('J')]);
+        assert_eq!((sent.len(), &v.mode), (1, &Mode::Settings(Page::Lyrics, 2)));
+        // The last source stays put, and the arrows don't clear what is saved.
+        let last = Page::Lyrics.rows(&s.settings).len() - 1;
+        v.mode = Mode::Settings(Page::Lyrics, last - 1);
+        press(&mut v, &s, &[KeyCode::Char('J')]);
+        assert_eq!(v.mode, Mode::Settings(Page::Lyrics, last - 1));
+        assert!(press(&mut v, &s, &[KeyCode::Down, KeyCode::Right]).is_empty());
+        assert!(matches!(press(&mut v, &s, &[KeyCode::Enter])[..], [Command::ClearCache]));
+        press(&mut v, &s, &[KeyCode::Esc]);
+        assert_eq!(v.mode, Mode::Lyrics);
     }
 
     #[test]

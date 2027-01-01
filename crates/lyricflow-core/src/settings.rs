@@ -25,6 +25,7 @@ pub struct Settings {
     /// Browsers and other apps, by id: whether their titles may be looked up.
     pub apps: BTreeMap<String, bool>,
     pub overlay: Overlay,
+    pub terminal: Terminal,
     /// Written by a newer version: kept.
     #[serde(flatten)]
     other: toml::Table,
@@ -43,10 +44,57 @@ impl Default for Settings {
             disabled_sources: Vec::new(),
             apps: BTreeMap::new(),
             overlay: Overlay::default(),
+            terminal: Terminal::default(),
             other: toml::Table::new(),
         }
     }
 }
+
+/// How the terminal UI looks.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Terminal {
+    pub theme: String,
+    pub centered: bool,
+    /// An empty row after each line.
+    pub spaced: bool,
+    /// The romanization above the original, and filled in its place.
+    pub romanized_first: bool,
+}
+
+impl Default for Terminal {
+    fn default() -> Self {
+        Self { theme: "amber".into(), centered: false, spaced: true, romanized_first: false }
+    }
+}
+
+/// Languages to offer for translations: code and name.
+pub const LANGUAGES: &[(&str, &str)] = &[
+    ("ar", "Arabic"),
+    ("bn", "Bengali"),
+    ("zh-CN", "Chinese (Simplified)"),
+    ("zh-TW", "Chinese (Traditional)"),
+    ("nl", "Dutch"),
+    ("en", "English"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("hi", "Hindi"),
+    ("id", "Indonesian"),
+    ("it", "Italian"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("ml", "Malayalam"),
+    ("pl", "Polish"),
+    ("pt", "Portuguese"),
+    ("ru", "Russian"),
+    ("es", "Spanish"),
+    ("ta", "Tamil"),
+    ("te", "Telugu"),
+    ("th", "Thai"),
+    ("tr", "Turkish"),
+    ("uk", "Ukrainian"),
+    ("vi", "Vietnamese"),
+];
 
 /// How the pop-over looks. Colours are RGBA.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -118,6 +166,14 @@ impl Settings {
         Ok(next)
     }
 
+    /// Every built-in source, the user's order first.
+    pub fn source_order(&self) -> Vec<String> {
+        let all: Vec<String> = crate::sources::defaults().iter().map(|s| s.name().to_owned()).collect();
+        let mut out: Vec<String> = self.sources.iter().filter(|c| all.contains(c)).cloned().collect();
+        out.extend(all.into_iter().filter(|a| !self.sources.contains(a)));
+        out
+    }
+
     /// As it is written to the file.
     pub fn to_toml(&self) -> anyhow::Result<String> {
         Ok(toml::to_string_pretty(self)?)
@@ -140,6 +196,13 @@ mod tests {
         let s = Settings::load(&path).unwrap();
         assert_eq!((s.offset_ms, s.translate), (5, true));
         assert!(std::fs::read_to_string(&path).unwrap().contains("from_the_future = 3"));
+    }
+
+    #[test]
+    fn the_order_has_every_source_once() {
+        let all = Settings::default().source_order();
+        let o = Settings { sources: vec!["NetEase".into(), "Gone".into()], ..Default::default() }.source_order();
+        assert_eq!((o.len(), o[0].as_str()), (all.len(), "NetEase"));
     }
 
     #[test]

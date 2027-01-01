@@ -1,7 +1,8 @@
 //! The settings window.
 
 use eframe::egui::{self, Color32, ComboBox, DragValue, Grid, Panel, RichText, ScrollArea, Sense, Slider, Ui, vec2};
-use lyricflow_core::{Command, Settings, State, now_ms, sources};
+use lyricflow_core::settings::LANGUAGES;
+use lyricflow_core::{Command, Settings, State, now_ms};
 
 use crate::overlay;
 
@@ -15,33 +16,6 @@ pub enum Page {
 }
 
 const PAGES: [(Page, &str); 5] = [(Page::Display, "Display"), (Page::Lyrics, "Lyrics"), (Page::Language, "Language"), (Page::Apps, "Apps"), (Page::About, "About")];
-
-const LANGUAGES: &[(&str, &str)] = &[
-    ("ar", "Arabic"),
-    ("bn", "Bengali"),
-    ("zh-CN", "Chinese (Simplified)"),
-    ("zh-TW", "Chinese (Traditional)"),
-    ("nl", "Dutch"),
-    ("en", "English"),
-    ("fr", "French"),
-    ("de", "German"),
-    ("hi", "Hindi"),
-    ("id", "Indonesian"),
-    ("it", "Italian"),
-    ("ja", "Japanese"),
-    ("ko", "Korean"),
-    ("ml", "Malayalam"),
-    ("pl", "Polish"),
-    ("pt", "Portuguese"),
-    ("ru", "Russian"),
-    ("es", "Spanish"),
-    ("ta", "Tamil"),
-    ("te", "Telugu"),
-    ("th", "Thai"),
-    ("tr", "Turkish"),
-    ("uk", "Ukrainian"),
-    ("vi", "Vietnamese"),
-];
 
 pub fn show(ui: &mut Ui, page: &mut Page, draft: &mut Settings, s: &State, fonts: &[String], send: impl Fn(Command)) {
     Panel::left("pages").exact_size(150.0).resizable(false).show(ui, |ui| {
@@ -156,7 +130,7 @@ fn lyrics(ui: &mut Ui, draft: &mut Settings) {
     ui.strong("Sources");
     note(ui, "Word-by-word lyrics always win. The order decides between equals.");
     ui.add_space(4.0);
-    let mut order = ordered(&draft.sources);
+    let mut order = draft.source_order();
     let mut swap = None;
     Grid::new("sources").num_columns(3).spacing([16.0, 6.0]).show(ui, |ui| {
         for (i, name) in order.iter().enumerate() {
@@ -180,14 +154,6 @@ fn lyrics(ui: &mut Ui, draft: &mut Settings) {
         order.swap(a, b);
         draft.sources = order;
     }
-}
-
-/// Every source, the user's order first.
-fn ordered(chosen: &[String]) -> Vec<String> {
-    let all: Vec<String> = sources::defaults().iter().map(|s| s.name().to_owned()).collect();
-    let mut out: Vec<String> = chosen.iter().filter(|c| all.contains(c)).cloned().collect();
-    out.extend(all.into_iter().filter(|a| !chosen.contains(a)));
-    out
 }
 
 fn language(ui: &mut Ui, draft: &mut Settings) {
@@ -252,13 +218,6 @@ mod tests {
     use eframe::egui::{Context, RawInput, Rect};
 
     use super::*;
-
-    #[test]
-    fn the_order_has_every_source_once() {
-        let all = ordered(&[]);
-        let o = ordered(&["NetEase".into(), "Gone".into()]);
-        assert_eq!((o.len(), o[0].as_str()), (all.len(), "NetEase"));
-    }
 
     #[test]
     fn looking_at_a_page_changes_nothing() {

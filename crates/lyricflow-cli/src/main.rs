@@ -1,4 +1,6 @@
+mod options;
 mod render;
+mod theme;
 mod tui;
 
 use std::io::Write;

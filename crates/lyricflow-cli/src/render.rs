@@ -4,11 +4,14 @@ use lyricflow_core::model::sung_chars;
 use lyricflow_core::{Line as Lyric, State, Status, Timing};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+
+use crate::options::{PAGES, Page};
+use crate::theme::{Depth, Look, theme};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Mode {
@@ -23,6 +26,8 @@ pub enum Mode {
         at: usize,
     },
     ConfirmOnline,
+    /// The page, and the row selected.
+    Settings(Page, usize),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -30,68 +35,17 @@ pub struct View {
     pub mode: Mode,
     /// The line scrolled to, or `None` to follow the song.
     pub cursor: Option<usize>,
-    pub palette: Palette,
+    pub depth: Depth,
 }
 
 impl View {
+    fn look(&self, s: &State) -> Look {
+        Look { depth: self.depth, theme: theme(&s.settings.terminal.theme) }
+    }
+
     /// The line being sung.
     pub fn current(&self, s: &State, now: f64) -> Option<usize> {
         s.lyrics.as_ref().filter(|_| s.synced())?.current(s.lyric_ms(now))
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Palette {
-    /// `NO_COLOR`: bold and underlined instead.
-    None,
-    #[default]
-    Basic,
-    /// The word being sung fades in.
-    True,
-}
-
-const SUNG: (u8, u8, u8) = (255, 196, 84);
-const UNSUNG: (u8, u8, u8) = (150, 150, 160);
-
-impl Palette {
-    pub fn detect() -> Self {
-        let var = |n| std::env::var(n).unwrap_or_default();
-        if !var("NO_COLOR").is_empty() {
-            Self::None
-        } else if matches!(var("COLORTERM").as_str(), "truecolor" | "24bit") {
-            Self::True
-        } else {
-            Self::Basic
-        }
-    }
-
-    /// The line being sung, `part` of the way (0 to 1) through a character.
-    fn fill(self, part: f32) -> Style {
-        let bold = Style::new().add_modifier(Modifier::BOLD);
-        match self {
-            Self::None if part >= 0.5 => bold.add_modifier(Modifier::UNDERLINED),
-            Self::None => bold,
-            Self::Basic if part >= 0.5 => bold.fg(Color::Yellow),
-            Self::Basic => bold,
-            Self::True => {
-                let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * part) as u8;
-                bold.fg(Color::Rgb(mix(UNSUNG.0, SUNG.0), mix(UNSUNG.1, SUNG.1), mix(UNSUNG.2, SUNG.2)))
-            }
-        }
-    }
-
-    fn dim(self) -> Style {
-        match self {
-            Self::None => Style::new().add_modifier(Modifier::DIM),
-            _ => Style::new().fg(Color::DarkGray),
-        }
-    }
-
-    fn accent(self) -> Style {
-        match self {
-            Self::None => Style::new().add_modifier(Modifier::BOLD),
-            _ => Style::new().fg(Color::Cyan),
-        }
     }
 }
 
@@ -121,8 +75,8 @@ fn wrap(text: &str, width: usize) -> Vec<Vec<Cell<'_>>> {
 }
 
 /// Wrapped rows of a line, `sung` characters of it filled.
-fn filled(text: &str, sung: f32, width: usize, palette: Palette) -> Vec<Line<'static>> {
-    let style = |c: &Cell| palette.fill(((sung - c.at as f32) / c.text.chars().count() as f32).clamp(0.0, 1.0));
+fn filled(text: &str, sung: f32, width: usize, look: Look) -> Vec<Line<'static>> {
+    let style = |c: &Cell| look.fill(((sung - c.at as f32) / c.text.chars().count() as f32).clamp(0.0, 1.0));
     wrap(text, width).iter().map(|row| row.iter().map(|c| Span::styled(c.text.to_owned(), style(c))).collect::<Vec<_>>().into()).collect()
 }
 
@@ -139,7 +93,17 @@ pub fn draw(f: &mut Frame, s: &State, v: &View, now: f64) {
     let [head, _, body, bar, keys] =
         Layout::vertical([Constraint::Length(1), Constraint::Length(!small as u16), Constraint::Fill(1), Constraint::Length(!small as u16), Constraint::Length(!small as u16)])
             .areas(f.area());
-    header(f, head, s, now, v.palette);
+    header(f, head, s, now, v.look(s));
+    let body = match v.mode {
+        Mode::Settings(page, at) => {
+            // Beside the lyrics, which show what each change does, or instead of them.
+            let [left, panel] =
+                if body.width >= PANEL + 40 { Layout::horizontal([Constraint::Fill(1), Constraint::Length(PANEL)]).areas(body) } else { [Rect { width: 0, ..body }, body] };
+            settings(f, panel, s, page, at, v.look(s));
+            left
+        }
+        _ => body,
+    };
     let message = message(s);
     match (&s.lyrics, message) {
         (Some(_), None) => lyrics(f, body, s, v, now),
@@ -154,9 +118,49 @@ pub fn draw(f: &mut Frame, s: &State, v: &View, now: f64) {
     popup(f, s, v);
 }
 
-fn header(f: &mut Frame, area: Rect, s: &State, now: f64, palette: Palette) {
+const PANEL: u16 = 46;
+
+fn settings(f: &mut Frame, area: Rect, s: &State, page: Page, at: usize, look: Look) {
+    let frame = Block::bordered().border_type(BorderType::Rounded).border_style(look.accent()).title(" Settings ").padding(ratatui::widgets::Padding::horizontal(1));
+    let inner = frame.inner(area);
+    f.render_widget(frame, area);
+    let [tabs, _, list, hint, keys] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Fill(1), Constraint::Max(4), Constraint::Length(1)]).areas(inner);
+    let bold = look.accent().add_modifier(Modifier::BOLD);
+    let tab = |(p, name): &(Page, &'static str)| if *p == page { Span::styled(format!("[{name}] "), bold) } else { Span::styled(format!(" {name}  "), look.dim()) };
+    f.render_widget(Line::from(PAGES.iter().map(tab).collect::<Vec<_>>()), tabs);
+
+    let rows = page.rows(&s.settings);
+    let width = list.width as usize;
+    let row = |(i, r): (usize, &crate::options::Row)| {
+        let value = r.value(&s.settings);
+        let value = if i == at { format!("‹ {value} ›") } else { format!("  {value}  ") };
+        let name = format!("{} {}", if i == at { "›" } else { " " }, r.name(&s.settings));
+        // The value is what matters when there isn't room for both.
+        let room = width.saturating_sub(value.width() + 1);
+        let mut shown = String::new();
+        for g in name.graphemes(true) {
+            if shown.width() + g.width() > room {
+                break;
+            }
+            shown.push_str(g);
+        }
+        let gap = " ".repeat(width.saturating_sub(shown.width() + value.width()));
+        Line::styled(format!("{shown}{gap}{value}"), if i == at { bold } else { Style::new() })
+    };
+    let skip = (at + 1).saturating_sub(list.height as usize);
+    let lines: Vec<Line> = rows.iter().enumerate().skip(skip).map(row).collect();
+    if rows.is_empty() {
+        f.render_widget(Paragraph::new("No app has needed permission yet. Music apps work by themselves.").wrap(Wrap { trim: true }), list);
+    }
+    f.render_widget(Paragraph::new(lines), list);
+    let about = s.problem.as_deref().or(rows.get(at).map(|r| r.hint())).unwrap_or_default();
+    f.render_widget(Paragraph::new(about).style(look.dim()).wrap(Wrap { trim: true }), hint);
+    f.render_widget(Line::styled("↑↓ choose  ←→ change  tab page  esc close", look.dim()), keys);
+}
+
+fn header(f: &mut Frame, area: Rect, s: &State, now: f64, look: Look) {
     let Some(t) = &s.track else {
-        f.render_widget(Line::styled(" ♪ LyricFlow", palette.accent()), area);
+        f.render_widget(Line::styled(" ♪ LyricFlow", look.accent()), area);
         return;
     };
     let clock = match t.duration_ms {
@@ -166,8 +170,8 @@ fn header(f: &mut Frame, area: Rect, s: &State, now: f64, palette: Palette) {
     let [left, right] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(clock.width() as u16)]).areas(area);
     let sign = if s.playing() { " ♪ " } else { " ⏸ " };
     let by = if t.artist.is_empty() { String::new() } else { format!(" · {}", t.artist) };
-    f.render_widget(Line::from(vec![Span::styled(sign, palette.accent()), Span::styled(t.title.clone(), Style::new().add_modifier(Modifier::BOLD)), Span::raw(by)]), left);
-    f.render_widget(Line::styled(clock, palette.dim()), right);
+    f.render_widget(Line::from(vec![Span::styled(sign, look.accent()), Span::styled(t.title.clone(), Style::new().add_modifier(Modifier::BOLD)), Span::raw(by)]), left);
+    f.render_widget(Line::styled(clock, look.dim()), right);
 }
 
 /// Shown instead of lyrics.
@@ -187,6 +191,7 @@ fn message(s: &State) -> Option<String> {
 
 fn lyrics(f: &mut Frame, area: Rect, s: &State, v: &View, now: f64) {
     let Some(l) = &s.lyrics else { return };
+    let look = v.look(s);
     let width = (area.width as usize).saturating_sub(6).max(1);
     let current = v.current(s, now);
     let focus = v.cursor.or(current).unwrap_or(0);
@@ -194,16 +199,19 @@ fn lyrics(f: &mut Frame, area: Rect, s: &State, v: &View, now: f64) {
     let mut focused = 0..0;
     for (i, line) in l.lines.iter().enumerate() {
         let start = rows.len();
-        rows.extend(block(line, current == Some(i), s, v.palette, width, now));
+        rows.extend(block(line, current == Some(i), s, v.look(s), width, now));
         let mark = if v.cursor == Some(i) { "› " } else { "▶ " };
         for (n, row) in rows[start..].iter_mut().enumerate() {
             let marked = n == 0 && (v.cursor == Some(i) || current == Some(i));
-            row.spans.insert(0, Span::styled(if marked { format!(" {mark}") } else { "   ".into() }, v.palette.accent()));
+            // A space at the end, where it was broken, would push it to the side.
+            let wide = row.spans.iter().map(|s| s.content.as_ref()).collect::<String>().trim_end().width();
+            let left = if s.settings.terminal.centered { (area.width as usize).saturating_sub(wide) / 2 } else { 3 }.max(3);
+            row.spans.insert(0, Span::styled(format!("{}{}", " ".repeat(left - 2), if marked { mark } else { "  " }), look.accent()));
         }
         if i == focus {
             focused = start..rows.len();
         }
-        if !line.text.is_empty() && area.height > 8 {
+        if s.settings.terminal.spaced && !line.text.is_empty() && area.height > 8 {
             rows.push(Line::default());
         }
     }
@@ -217,17 +225,28 @@ fn lyrics(f: &mut Frame, area: Rect, s: &State, v: &View, now: f64) {
 }
 
 /// A line of lyrics with what goes under it.
-fn block(line: &Lyric, current: bool, s: &State, palette: Palette, width: usize, now: f64) -> Vec<Line<'static>> {
+fn block(line: &Lyric, current: bool, s: &State, look: Look, width: usize, now: f64) -> Vec<Line<'static>> {
     let ms = s.lyric_ms(now);
-    let dim = if s.synced() { palette.dim() } else { Style::new() };
-    let mut rows = if current { filled(&line.text, line.sung_chars(ms), width, palette) } else { plain(&line.text, width, dim) };
+    let dim = if s.synced() { look.dim() } else { Style::new() };
+    let main = |text: &str, sung: f32| if current { filled(text, sung, width, look) } else { plain(text, width, dim) };
+    let under = |text: &str| plain(text, width, if current { look.accent() } else { look.dim() });
+    let sung = line.sung_chars(ms);
+    let mut rows = match line.romanized.as_ref().filter(|_| s.settings.terminal.romanized_first) {
+        Some(r) => {
+            // Its words aren't timed: it fills in step with the original.
+            let part = sung / line.text.chars().count().max(1) as f32;
+            let mut rows = main(r, part * r.chars().count() as f32);
+            rows.extend(under(&line.text));
+            rows
+        }
+        None => main(&line.text, sung),
+    };
     if !line.background.is_empty() {
         let text: String = line.background.iter().map(|w| w.text.as_str()).collect();
-        rows.extend(if current { filled(&text, sung_chars(&line.background, ms), width, palette) } else { plain(&text, width, dim) });
+        rows.extend(main(&text, sung_chars(&line.background, ms)));
     }
-    let under = if current { palette.accent() } else { palette.dim() };
-    for t in line.romanized.iter().chain(&line.translated) {
-        rows.extend(plain(t, width, under));
+    for t in line.romanized.iter().filter(|_| !s.settings.terminal.romanized_first).chain(&line.translated) {
+        rows.extend(under(t));
     }
     rows
 }
@@ -248,15 +267,15 @@ fn footer(f: &mut Frame, bar: Rect, keys: Rect, s: &State, v: &View, now: f64) {
     if let Some(d) = s.track.as_ref().and_then(|t| t.duration_ms) {
         let width = (line.width as usize).saturating_sub(1);
         let done = (s.clock.position(now) as f64 / d as f64 * width as f64).clamp(0.0, width as f64) as usize;
-        f.render_widget(Line::from(vec![Span::styled(format!(" {}", "━".repeat(done)), v.palette.accent()), Span::styled("─".repeat(width - done), v.palette.dim())]), line);
+        f.render_widget(Line::from(vec![Span::styled(format!(" {}", "━".repeat(done)), v.look(s).accent()), Span::styled("─".repeat(width - done), v.look(s).dim())]), line);
     }
-    f.render_widget(Line::styled(about, v.palette.dim()), right);
+    f.render_widget(Line::styled(about, v.look(s).dim()), right);
     let hint = match &s.problem {
         Some(p) => format!(" {p}"),
         None if v.cursor.is_some() => " enter play from here  esc follow the song".into(),
-        None => " space play  ←→ seek  r romanize  t translate  s source  +- timing  / search  ? help  q quit".into(),
+        None => " space play  ←→ seek  r romanize  t translate  s source  +- timing  , settings  ? help  q quit".into(),
     };
-    f.render_widget(Line::styled(hint, v.palette.dim()), keys);
+    f.render_widget(Line::styled(hint, v.look(s).dim()), keys);
 }
 
 fn timing_name(t: Timing) -> &'static str {
@@ -281,12 +300,13 @@ s        choose the source
 f        follow lyrics whose timing may be off
 /        search by title and artist
 R        ask the sources again
+,        settings
 q        quit";
 
 fn popup(f: &mut Frame, s: &State, v: &View) {
     let title;
     let text: Vec<Line> = match &v.mode {
-        Mode::Lyrics => return,
+        Mode::Lyrics | Mode::Settings(..) => return,
         Mode::Help => {
             title = " Keys ";
             HELP.lines().map(Line::raw).collect()
@@ -307,7 +327,7 @@ fn popup(f: &mut Frame, s: &State, v: &View) {
             let names = std::iter::once("Best available".to_owned()).chain(s.sources.iter().map(|(n, t)| format!("{n} · {}", timing_name(*t))));
             names
                 .enumerate()
-                .map(|(i, n)| if i == *at { Line::styled(format!("› {n}"), v.palette.accent().add_modifier(Modifier::BOLD)) } else { Line::raw(format!("  {n}")) })
+                .map(|(i, n)| if i == *at { Line::styled(format!("› {n}"), v.look(s).accent().add_modifier(Modifier::BOLD)) } else { Line::raw(format!("  {n}")) })
                 .collect()
         }
         Mode::Search { fields, at } => {
@@ -315,9 +335,9 @@ fn popup(f: &mut Frame, s: &State, v: &View) {
             let field = |i: usize, name: &str| {
                 // The end is what is being typed.
                 let shown: String = fields[i].graphemes(true).rev().take(30).collect::<Vec<_>>().into_iter().rev().collect();
-                Line::from(vec![Span::styled(format!("{name} "), v.palette.dim()), Span::raw(shown), Span::raw(if *at == i { "▏" } else { "" })])
+                Line::from(vec![Span::styled(format!("{name} "), v.look(s).dim()), Span::raw(shown), Span::raw(if *at == i { "▏" } else { "" })])
             };
-            vec![field(0, "Title "), field(1, "Artist"), "".into(), Line::styled("tab switch  enter search  esc close", v.palette.dim())]
+            vec![field(0, "Title "), field(1, "Artist"), "".into(), Line::styled("tab switch  enter search  esc close", v.look(s).dim())]
         }
     };
     let width = (text.iter().map(Line::width).max().unwrap_or(0).max(if matches!(v.mode, Mode::Search { .. }) { 42 } else { 0 }) + 4) as u16;
@@ -325,7 +345,7 @@ fn popup(f: &mut Frame, s: &State, v: &View) {
     f.render_widget(Clear, area);
     f.render_widget(
         Paragraph::new(text)
-            .block(Block::bordered().border_type(BorderType::Rounded).border_style(v.palette.accent()).title(title).padding(ratatui::widgets::Padding::horizontal(1))),
+            .block(Block::bordered().border_type(BorderType::Rounded).border_style(v.look(s).accent()).title(title).padding(ratatui::widgets::Padding::horizontal(1))),
         area,
     );
 }
@@ -338,6 +358,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
+    use ratatui::style::Color;
 
     use super::*;
 
@@ -400,7 +421,7 @@ mod tests {
     #[test]
     fn without_colour_sung_is_underlined() {
         let s = state(vec![words(&[(0, 1000, "abcd")])], 500.0);
-        let b = render(&s, &View { palette: Palette::None, ..View::default() }, 30, 9);
+        let b = render(&s, &View { depth: Depth::None, ..View::default() }, 30, 9);
         assert_eq!(sung(&b, |c| c.modifier.contains(Modifier::UNDERLINED)), "ab");
         assert!(b.content.iter().all(|c| c.fg == Color::Reset));
     }
@@ -411,7 +432,7 @@ mod tests {
         line.romanized = Some("yume".into());
         let s = state(vec![line; 30], 1500.0);
         let search = Mode::Search { fields: ["夢".repeat(50), String::new()], at: 0 };
-        for mode in [Mode::Lyrics, Mode::Help, Mode::Sources(9), search, Mode::ConfirmOnline] {
+        for mode in [Mode::Lyrics, Mode::Help, Mode::Sources(9), search, Mode::ConfirmOnline, Mode::Settings(Page::Lyrics, 6), Mode::Settings(Page::Apps, 0)] {
             for (w, h) in [(1, 1), (3, 2), (20, 5), (7, 30), (200, 60)] {
                 render(&s, &View { mode: mode.clone(), cursor: Some(29), ..View::default() }, w, h);
             }
@@ -442,6 +463,55 @@ mod tests {
         assert_eq!(sung(&b, yellow), "");
         s.song.trust_timing = true;
         assert_eq!(sung(&render(&s, &View::default(), 90, 12), yellow), "blue");
+    }
+
+    #[test]
+    fn centred_lyrics_have_as_much_on_both_sides() {
+        let mut s = state(vec![words(&[(0, 1000, "abcd")])], 500.0);
+        s.settings.terminal.centered = true;
+        let r = rows(&render(&s, &View::default(), 40, 12));
+        let row = r.iter().find(|r| r.contains("abcd")).unwrap();
+        assert_eq!(row.chars().position(|c| c == 'a'), Some(18), "{row}");
+    }
+
+    #[test]
+    fn the_romanization_can_come_first_and_fill() {
+        let mut line = words(&[(0, 1000, "夢夢"), (1000, 2000, "夢夢")]);
+        line.romanized = Some("yumeyume".into());
+        let mut s = state(vec![line], 1000.0);
+        s.settings.terminal.romanized_first = true;
+        let b = render(&s, &View::default(), 40, 12);
+        assert_eq!(sung(&b, yellow), "yume");
+        let r = rows(&b).join("|").replace(' ', "");
+        assert!(r.find("yumeyume") < r.find("夢夢夢夢"), "{r}");
+    }
+
+    #[test]
+    fn a_gap_in_the_singing_is_one_empty_row() {
+        let s = state(vec![words(&[(0, 1000, "abcd")]), words(&[(1000, 2000, "")]), words(&[(2000, 3000, "efgh")])], 500.0);
+        let r = rows(&render(&s, &View::default(), 40, 24));
+        let at = |t: &str| r.iter().position(|r| r.contains(t)).unwrap();
+        // One after the line, and the gap itself.
+        assert_eq!(at("efgh") - at("abcd"), 3, "{r:?}");
+    }
+
+    #[test]
+    fn themes_change_the_colours() {
+        let mut s = state(vec![words(&[(0, 1000, "abcd")])], 2000.0);
+        s.settings.terminal.theme = "forest".into();
+        assert_eq!(sung(&render(&s, &View::default(), 40, 12), |c| c.fg == Color::LightGreen), "abcd");
+        s.settings.terminal.theme = "from the future".into();
+        assert_eq!(sung(&render(&s, &View::default(), 40, 12), yellow), "abcd");
+    }
+
+    #[test]
+    fn settings_show_beside_the_lyrics() {
+        let s = state(vec![words(&[(0, 1000, "abcd")])], 2000.0);
+        let v = View { mode: Mode::Settings(Page::Display, 0), ..View::default() };
+        let wide = rows(&render(&s, &v, 100, 24)).join("\n");
+        assert!(wide.contains("abcd") && wide.contains("‹ amber ›"), "{wide}");
+        let narrow = rows(&render(&s, &v, 50, 24)).join("\n");
+        assert!(!narrow.contains("abcd") && narrow.contains("‹ amber ›"), "{narrow}");
     }
 
     #[test]
