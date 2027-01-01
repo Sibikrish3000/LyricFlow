@@ -2,13 +2,16 @@
 
 use lyricflow_core::model::sung_chars;
 use lyricflow_core::{Line as Lyric, State, Status, Timing};
+use std::num::NonZeroU16;
+
 use ratatui::Frame;
+use ratatui::buffer::{Buffer, CellDiffOption};
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::options::{PAGES, Page};
 use crate::theme::{Depth, Look, theme};
@@ -36,11 +39,12 @@ pub struct View {
     /// The line scrolled to, or `None` to follow the song.
     pub cursor: Option<usize>,
     pub depth: Depth,
+    pub narrow_marks: bool,
 }
 
 impl View {
     fn look(&self, s: &State) -> Look {
-        Look { depth: self.depth, theme: theme(&s.settings.terminal.theme) }
+        Look { depth: self.depth, theme: theme(&s.settings.terminal.theme), narrow_marks: self.narrow_marks }
     }
 
     /// The line being sung.
@@ -55,15 +59,46 @@ struct Cell<'a> {
     at: usize,
 }
 
+/// The cells a character takes. Where marks get no room, a Tamil or Hindi letter with its
+/// vowel signs is one cell, though it counts as two everywhere else.
+fn columns(g: &str, narrow_marks: bool) -> usize {
+    match g.chars().next() {
+        Some(first) if narrow_marks && first.is_alphabetic() => first.width().unwrap_or(0),
+        _ => g.width(),
+    }
+}
+
+/// Writes rows cell by cell, so that each character is where the terminal will draw it.
+/// A `Paragraph` would leave cells between them that are then never redrawn.
+fn put(buf: &mut Buffer, area: Rect, rows: &[Line], look: Look) {
+    for (row, y) in rows.iter().zip(area.y..area.bottom()) {
+        let mut x = area.x;
+        for span in &row.spans {
+            for g in span.content.graphemes(true) {
+                let wide = columns(g, look.narrow_marks) as u16;
+                if wide == 0 || x + wide > area.right() {
+                    continue;
+                }
+                let cell = &mut buf[(x, y)];
+                cell.set_symbol(g).set_style(row.style.patch(span.style));
+                if wide as usize != g.width() {
+                    cell.set_diff_option(CellDiffOption::ForcedWidth(NonZeroU16::new(wide).expect("more than none")));
+                }
+                x += wide;
+            }
+        }
+    }
+}
+
 /// Breaks at spaces where it can, between any characters where it can't.
-fn wrap(text: &str, width: usize) -> Vec<Vec<Cell<'_>>> {
+fn wrap(text: &str, width: usize, narrow_marks: bool) -> Vec<Vec<Cell<'_>>> {
     let mut rows = vec![];
     let mut row: Vec<Cell> = vec![];
     let mut at = 0;
-    let wide = |row: &[Cell]| row.iter().map(|c| c.text.width()).sum::<usize>();
+    let wide = |row: &[Cell]| row.iter().map(|c| columns(c.text, narrow_marks)).sum::<usize>();
     for g in text.graphemes(true) {
         let space = g.trim().is_empty();
-        while !row.is_empty() && !space && wide(&row) + g.width() > width {
+        while !row.is_empty() && !space && wide(&row) + columns(g, narrow_marks) > width {
             let rest = row.iter().rposition(|c| c.text.trim().is_empty()).map(|i| row.split_off(i + 1)).unwrap_or_default();
             rows.push(std::mem::replace(&mut row, rest));
         }
@@ -77,11 +112,11 @@ fn wrap(text: &str, width: usize) -> Vec<Vec<Cell<'_>>> {
 /// Wrapped rows of a line, `sung` characters of it filled.
 fn filled(text: &str, sung: f32, width: usize, look: Look) -> Vec<Line<'static>> {
     let style = |c: &Cell| look.fill(((sung - c.at as f32) / c.text.chars().count() as f32).clamp(0.0, 1.0));
-    wrap(text, width).iter().map(|row| row.iter().map(|c| Span::styled(c.text.to_owned(), style(c))).collect::<Vec<_>>().into()).collect()
+    wrap(text, width, look.narrow_marks).iter().map(|row| row.iter().map(|c| Span::styled(c.text.to_owned(), style(c))).collect::<Vec<_>>().into()).collect()
 }
 
-fn plain(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
-    wrap(text, width).iter().map(|row| Line::styled(row.iter().map(|c| c.text).collect::<String>(), style)).collect()
+fn plain(text: &str, width: usize, style: Style, look: Look) -> Vec<Line<'static>> {
+    wrap(text, width, look.narrow_marks).iter().map(|row| Line::styled(row.iter().map(|c| c.text).collect::<String>(), style)).collect()
 }
 
 fn time(ms: i64) -> String {
@@ -170,7 +205,12 @@ fn header(f: &mut Frame, area: Rect, s: &State, now: f64, look: Look) {
     let [left, right] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(clock.width() as u16)]).areas(area);
     let sign = if s.playing() { " ♪ " } else { " ⏸ " };
     let by = if t.artist.is_empty() { String::new() } else { format!(" · {}", t.artist) };
-    f.render_widget(Line::from(vec![Span::styled(sign, look.accent()), Span::styled(t.title.clone(), Style::new().add_modifier(Modifier::BOLD)), Span::raw(by)]), left);
+    put(
+        f.buffer_mut(),
+        left,
+        &[Line::from(vec![Span::styled(sign, look.accent()), Span::styled(t.title.clone(), Style::new().add_modifier(Modifier::BOLD)), Span::raw(by)])],
+        look,
+    );
     f.render_widget(Line::styled(clock, look.dim()), right);
 }
 
@@ -204,7 +244,7 @@ fn lyrics(f: &mut Frame, area: Rect, s: &State, v: &View, now: f64) {
         for (n, row) in rows[start..].iter_mut().enumerate() {
             let marked = n == 0 && (v.cursor == Some(i) || current == Some(i));
             // A space at the end, where it was broken, would push it to the side.
-            let wide = row.spans.iter().map(|s| s.content.as_ref()).collect::<String>().trim_end().width();
+            let wide = row.spans.iter().map(|s| s.content.as_ref()).collect::<String>().trim_end().graphemes(true).map(|g| columns(g, look.narrow_marks)).sum::<usize>();
             let left = if s.settings.terminal.centered { (area.width as usize).saturating_sub(wide) / 2 } else { 3 }.max(3);
             row.spans.insert(0, Span::styled(format!("{}{}", " ".repeat(left - 2), if marked { mark } else { "  " }), look.accent()));
         }
@@ -221,15 +261,15 @@ fn lyrics(f: &mut Frame, area: Rect, s: &State, v: &View, now: f64) {
     let above = (-top).max(0) as u16;
     let rows: Vec<Line> = rows.into_iter().skip(top.max(0) as usize).collect();
     let area = Rect { y: area.y + above.min(area.height), height: area.height.saturating_sub(above), ..area };
-    f.render_widget(Paragraph::new(rows), area);
+    put(f.buffer_mut(), area, &rows, look);
 }
 
 /// A line of lyrics with what goes under it.
 fn block(line: &Lyric, current: bool, s: &State, look: Look, width: usize, now: f64) -> Vec<Line<'static>> {
     let ms = s.lyric_ms(now);
     let dim = if s.synced() { look.dim() } else { Style::new() };
-    let main = |text: &str, sung: f32| if current { filled(text, sung, width, look) } else { plain(text, width, dim) };
-    let under = |text: &str| plain(text, width, if current { look.accent() } else { look.dim() });
+    let main = |text: &str, sung: f32| if current { filled(text, sung, width, look) } else { plain(text, width, dim, look) };
+    let under = |text: &str| plain(text, width, if current { look.accent() } else { look.dim() }, look);
     let sung = line.sung_chars(ms);
     let mut rows = match line.romanized.as_ref().filter(|_| s.settings.terminal.romanized_first) {
         Some(r) => {
@@ -357,7 +397,6 @@ mod tests {
     use lyricflow_core::{Clock, Lyrics, Track, Word};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use ratatui::buffer::Buffer;
     use ratatui::style::Color;
 
     use super::*;
@@ -515,8 +554,23 @@ mod tests {
     }
 
     #[test]
+    fn marks_take_no_room_where_the_terminal_gives_none() {
+        let s = state(vec![words(&[(0, 1000, "ரே ab")])], 2000.0);
+        for (narrow_marks, at) in [(false, 3), (true, 2)] {
+            let b = render(&s, &View { narrow_marks, ..View::default() }, 40, 12);
+            let y = (0..12).find(|y| (0..40).any(|x| b[(x, *y)].symbol() == "a")).unwrap();
+            let a = (0..40).find(|x| b[(*x, y)].symbol() == "a").unwrap();
+            // Three cells of margin, then the word and a space.
+            assert_eq!(a, 3 + at, "{narrow_marks}");
+            // Every cell up to there is sent to the terminal.
+            let sent: Vec<u16> = Buffer::empty(b.area).diff(&b).iter().filter(|(_, row, _)| *row == y).map(|(x, ..)| *x).collect();
+            assert!(!narrow_marks || (3..=a).filter(|x| b[(*x, y)].symbol() != " ").all(|x| sent.contains(&x)), "{sent:?}");
+        }
+    }
+
+    #[test]
     fn breaks_at_spaces() {
-        let text: Vec<String> = wrap("one two three", 8).iter().map(|r| r.iter().map(|c| c.text).collect()).collect();
+        let text: Vec<String> = wrap("one two three", 8, false).iter().map(|r| r.iter().map(|c| c.text).collect()).collect();
         assert_eq!(text, ["one two ", "three"]);
     }
 }

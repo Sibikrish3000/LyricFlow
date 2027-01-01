@@ -37,7 +37,7 @@ pub async fn run(engine: Engine) -> anyhow::Result<()> {
 
 async fn show(terminal: &mut ratatui::DefaultTerminal, engine: &Engine, mut keys: mpsc::UnboundedReceiver<Event>) -> anyhow::Result<()> {
     let mut state = engine.state();
-    let mut view = View { depth: Depth::detect(), ..View::default() };
+    let mut view = View { depth: Depth::detect(), narrow_marks: narrow_marks(), ..View::default() };
     let mut song = None;
     loop {
         let s = state.borrow_and_update().clone();
@@ -79,6 +79,13 @@ async fn next_frame(s: &State, now: f64) {
 /// Until the clock shows another second.
 fn next_second(s: &State, now: f64) -> Duration {
     Duration::from_secs_f64((1001 - s.clock.position(now) % 1000) as f64 / s.clock.rate / 1000.0)
+}
+
+/// Whether this is kitty, which draws a letter and its marks in one cell. Not through tmux,
+/// which measures for itself.
+// ponytail: other terminals keep the usual widths. Ask the terminal where its cursor went if one needs this.
+fn narrow_marks() -> bool {
+    std::env::var_os("KITTY_WINDOW_ID").is_some() && std::env::var_os("TMUX").is_none()
 }
 
 /// Acts on a key. `false` quits.

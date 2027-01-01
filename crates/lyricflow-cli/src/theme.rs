@@ -58,6 +58,8 @@ impl Depth {
 pub struct Look {
     pub depth: Depth,
     pub theme: &'static Theme,
+    /// The terminal gives combining marks no room, as kitty does.
+    pub narrow_marks: bool,
 }
 
 impl Look {
