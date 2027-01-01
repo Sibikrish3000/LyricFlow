@@ -103,7 +103,7 @@ Formats to parse: TTML, LRC, enhanced LRC, LyricsPlus JSON, KRC, YRC. Word timin
 
 ### Romanization and translation
 
-- Romanization supplied with the lyrics is used first. Japanese is done locally with lindera, adapted from aeri. Its dictionary (about 10.5 MB) is downloaded on first use and verified by SHA-256. Other scripts need an online service (Unison, then Google), which sends lyric text out, so they stay off until the user turns on online language services. That same switch covers translation. (Builder's call.)
+- Romanization supplied with the lyrics is used first. Japanese is done locally with lindera, adapted from aeri. Its dictionary (about 10.5 MB) is downloaded on first use and verified by SHA-256. Korean, Cyrillic and Greek are also done locally, adapted from Prism. Other scripts need an online service (Unison, then Google), which sends lyric text out, so they stay off until the user turns on online language services. That same switch covers translation. (Builder's call.)
 - Translation uses Unison's service first (tested, works without a key), then Google's keyless endpoint (it returned 429 when tested, so it is only a fallback).
 - Romanization is on by default. Translation is off by default, because it sends lyric text to an online service. Target language defaults to the system language.
 

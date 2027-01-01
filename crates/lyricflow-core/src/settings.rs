@@ -14,7 +14,7 @@ pub struct Settings {
     pub romanize: bool,
     pub translate: bool,
     /// Lets lyrics be sent to online services, which translation and romanizing anything
-    /// but Japanese need.
+    /// but Japanese, Korean, Cyrillic and Greek need.
     pub online_language: bool,
     pub target_language: String,
     /// Positive shows lyrics later.

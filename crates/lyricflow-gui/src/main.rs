@@ -210,12 +210,11 @@ impl App {
         if self.dragged
             && let Some(r) = ctx.input(|i| i.viewport().outer_rect)
         {
-            let to = [r.min.x, r.min.y];
-            if self.draft.overlay.position != Some(to) {
-                self.draft.overlay.position = Some(to);
-            } else if self.draft_changed.is_none() {
-                self.dragged = false;
-            }
+            #[cfg(target_os = "macos")]
+            let held = mac::mouse_down();
+            #[cfg(not(target_os = "macos"))]
+            let held = ctx.input(|i| i.pointer.primary_down());
+            self.dragged = follow(&mut self.draft.overlay.position, [r.min.x, r.min.y], held);
             ctx.request_repaint_after(Duration::from_millis(100));
         }
     }
@@ -334,6 +333,14 @@ async fn stopped() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
+/// Remembers where a drag has taken the window. `false` once it is over: the button is up
+/// and the window has stopped. The window hasn't moved yet when a drag begins.
+fn follow(saved: &mut Option<[f32; 2]>, at: [f32; 2], held: bool) -> bool {
+    let moved = *saved != Some(at);
+    *saved = Some(at);
+    moved || held
+}
+
 /// Carries what changed between `before` and `after` over to `to`, and nothing else: the
 /// terminal app may have changed the rest.
 fn merge(to: &mut Settings, before: &Settings, after: &Settings) {
@@ -346,6 +353,16 @@ fn merge(to: &mut Settings, before: &Settings, after: &Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drag_lasts_until_the_button_is_let_go() {
+        let mut saved = Some([1.0, 1.0]);
+        assert!(follow(&mut saved, [1.0, 1.0], true), "not moved yet");
+        assert!(follow(&mut saved, [5.0, 5.0], true));
+        assert!(follow(&mut saved, [9.0, 9.0], false), "the last step");
+        assert!(!follow(&mut saved, [9.0, 9.0], false));
+        assert_eq!(saved, Some([9.0, 9.0]));
+    }
 
     #[test]
     fn merging_keeps_what_others_changed() {

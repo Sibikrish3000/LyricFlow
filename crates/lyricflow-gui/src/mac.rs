@@ -4,7 +4,7 @@ use std::sync::{Arc, mpsc};
 
 use eframe::egui;
 use lyricflow_core::{Settings, State};
-use objc2_app_kit::{NSView, NSWindowCollectionBehavior};
+use objc2_app_kit::{NSEvent, NSView, NSWindowCollectionBehavior};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tray_icon::menu::{CheckMenuItem, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{TrayIcon, TrayIconBuilder};
@@ -27,6 +27,11 @@ pub fn float(window: &winit::window::Window) {
         );
         w.setLevel(LEVEL);
     }
+}
+
+/// The left button, even while the system is moving the window and egui hears nothing of it.
+pub fn mouse_down() -> bool {
+    NSEvent::pressedMouseButtons() & 1 != 0
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

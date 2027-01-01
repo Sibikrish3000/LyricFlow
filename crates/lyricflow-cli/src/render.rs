@@ -315,9 +315,9 @@ fn popup(f: &mut Frame, s: &State, v: &View) {
             title = " Online language services ";
             let to = &s.settings.target_language;
             vec![
-                format!("Translating (to {to}) and romanizing anything").into(),
-                "but Japanese sends the lyrics to an online".into(),
-                "service. Turn it on?".into(),
+                format!("Translating (to {to}), and romanizing other").into(),
+                "scripts than Japanese, Korean, Cyrillic and".into(),
+                "Greek, sends the lyrics online. Turn it on?".into(),
                 "".into(),
                 "[y] yes   [n] no".into(),
             ]

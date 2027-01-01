@@ -158,10 +158,10 @@ fn lyrics(ui: &mut Ui, draft: &mut Settings) {
 
 fn language(ui: &mut Ui, draft: &mut Settings) {
     ui.checkbox(&mut draft.romanize, "Romanization");
-    note(ui, "How the words sound, in Latin letters. Japanese is done on this computer. The first time, a dictionary of about 10 MB is downloaded.");
+    note(ui, "How the words sound, in Latin letters. Japanese, Korean, Cyrillic and Greek are done on this computer. The first time, a dictionary of about 10 MB is downloaded.");
     ui.add_space(14.0);
     ui.checkbox(&mut draft.online_language, "Use online language services");
-    note(ui, "Sends the lyrics of what you play to Better Lyrics' Unison, or to Google when that is busy. Translation needs it, and so does romanizing anything but Japanese.");
+    note(ui, "Sends the lyrics of what you play to Better Lyrics' Unison, or to Google when that is busy. Translation needs it, and so does romanizing other scripts.");
     ui.add_space(14.0);
     ui.add_enabled_ui(draft.online_language, |ui| {
         ui.checkbox(&mut draft.translate, "Translation");

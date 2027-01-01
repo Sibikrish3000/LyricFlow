@@ -26,6 +26,7 @@ pub mod matching;
 pub mod model;
 pub mod parse;
 pub mod player;
+mod romanize;
 pub mod settings;
 pub mod sources;
 mod store;

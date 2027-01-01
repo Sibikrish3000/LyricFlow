@@ -11,8 +11,8 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::japanese;
 use crate::model::{Line, Lyrics, clean};
+use crate::{japanese, romanize};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Extra {
@@ -73,6 +73,10 @@ pub(crate) async fn fill(http: &Client, data_dir: &Path, translators: &[Arc<dyn 
                 }
                 None => complete = false,
             }
+        }
+        // Korean, Cyrillic and Greek are read here too. What the lyrics brought still wins.
+        for (i, d) in done.iter_mut().enumerate().filter(|(i, _)| !ja[*i] && !has_own(&texts[*i])) {
+            d.romanized = romanize::romanize(&texts[i]);
         }
     }
 
@@ -273,9 +277,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn korean_is_romanized_without_a_service() {
+        let t = fake(marked);
+        let filled = run(std::slice::from_ref(&t), &lines(&["사랑해"]), true, false, false).await;
+        assert_eq!(filled.extras[0].romanized.as_deref(), Some("saranghae"));
+        assert!(filled.complete);
+    }
+
+    #[tokio::test]
     async fn nothing_is_sent_unless_allowed() {
         let t = fake(marked);
-        let f = run(std::slice::from_ref(&t), &lines(&["привет"]), true, true, false).await;
+        let f = run(std::slice::from_ref(&t), &lines(&["你好"]), true, true, false).await;
         assert_eq!((t.0.load(Ordering::SeqCst), &f.extras[0]), (0, &Extra::default()));
     }
 
@@ -285,8 +297,8 @@ mod tests {
             assert_eq!(l.len(), 2);
             marked(l)
         });
-        let f = run(&[t], &lines(&["привет", "мир", "привет"]), true, true, true).await;
-        assert_eq!(f.extras[2], Extra { romanized: Some("r-привет".into()), translated: Some("t-привет".into()) });
+        let f = run(&[t], &lines(&["你好", "мир", "你好"]), true, true, true).await;
+        assert_eq!(f.extras[2], Extra { romanized: Some("r-你好".into()), translated: Some("t-你好".into()) });
         assert!(f.complete);
     }
 
@@ -303,11 +315,11 @@ mod tests {
     async fn the_next_service_romanizes_what_the_first_only_translated() {
         let first = fake(|l| Ok(l.iter().map(|l| Extra { romanized: None, translated: non_latin(l).then(|| format!("t-{l}")) }).collect()));
         let second = fake(|l| {
-            assert_eq!(l, ["안녕"], "only what is missing is sent");
+            assert_eq!(l, ["早安"], "only what is missing is sent");
             marked(l)
         });
-        let f = run(&[first, second], &lines(&["안녕", "hello"]), true, true, true).await;
-        assert_eq!(f.extras, [Extra { romanized: Some("r-안녕".into()), translated: Some("t-안녕".into()) }, Extra::default()]);
+        let f = run(&[first, second], &lines(&["早安", "hello"]), true, true, true).await;
+        assert_eq!(f.extras, [Extra { romanized: Some("r-早安".into()), translated: Some("t-早安".into()) }, Extra::default()]);
     }
 
     #[tokio::test]

@@ -50,7 +50,8 @@ enum Cmd {
         /// Write here instead of printing
         #[arg(short, long)]
         output: Option<PathBuf>,
-        /// Add romanization. Anything but Japanese is sent to an online service. The first
+        /// Add romanization. Scripts other than Japanese, Korean, Cyrillic and Greek are sent
+        /// to an online service. The first
         /// time, Japanese downloads a dictionary of 10 MB
         #[arg(long)]
         romanize: bool,
