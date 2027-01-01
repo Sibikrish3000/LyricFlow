@@ -9,8 +9,7 @@ use futures_util::{StreamExt, stream};
 use tokio::sync::mpsc;
 use zbus::fdo::{DBusProxy, PropertiesProxy};
 use zbus::names::InterfaceName;
-use zbus::zvariant::{ObjectPath, OwnedValue, Value};
-use zbus::{Connection, MatchRule, MessageStream, message};
+use zbus::{Connection, MatchRule, MessageStream, ObjectPath, OwnedVariant, Variant, message};
 
 use super::pick::{self, Player};
 use super::{PlayerCommand, PlayerEvent, PlayerSource, is_browser};
@@ -50,7 +49,7 @@ impl PlayerSource for NowPlaying {
     }
 }
 
-type Properties = HashMap<String, OwnedValue>;
+type Properties = HashMap<String, OwnedVariant>;
 
 /// What one player says.
 struct Seen {
@@ -64,8 +63,8 @@ struct Seen {
 
 fn text(p: &Properties, key: &str) -> Option<String> {
     match &**p.get(key)? {
-        Value::Str(s) => Some(s.to_string()),
-        Value::ObjectPath(o) => Some(o.to_string()),
+        Variant::Str(s) => Some(s.to_string()),
+        Variant::ObjectPath(o) => Some(o.to_string()),
         _ => None,
     }
 }
@@ -73,11 +72,11 @@ fn text(p: &Properties, key: &str) -> Option<String> {
 /// Players disagree about the type of numbers.
 fn number(p: &Properties, key: &str) -> Option<f64> {
     match &**p.get(key)? {
-        Value::I64(n) => Some(*n as f64),
-        Value::U64(n) => Some(*n as f64),
-        Value::I32(n) => Some(f64::from(*n)),
-        Value::U32(n) => Some(f64::from(*n)),
-        Value::F64(n) => Some(*n),
+        Variant::I64(n) => Some(*n as f64),
+        Variant::U64(n) => Some(*n as f64),
+        Variant::I32(n) => Some(f64::from(*n)),
+        Variant::U32(n) => Some(f64::from(*n)),
+        Variant::F64(n) => Some(*n),
         _ => None,
     }
     .filter(|n| n.is_finite())
@@ -86,8 +85,8 @@ fn number(p: &Properties, key: &str) -> Option<f64> {
 /// A list of names, or the one name some players send instead.
 fn names(p: &Properties, key: &str) -> String {
     match p.get(key).map(|v| &**v) {
-        Some(Value::Array(a)) => a.iter().filter_map(|v| if let Value::Str(s) = v { Some(s.as_str()) } else { None }).collect::<Vec<_>>().join(", "),
-        Some(Value::Str(s)) => s.to_string(),
+        Some(Variant::Array(a)) => a.iter().filter_map(|v| if let Variant::Str(s) = v { Some(s.as_str()) } else { None }).collect::<Vec<_>>().join(", "),
+        Some(Variant::Str(s)) => s.to_string(),
         _ => String::new(),
     }
 }
@@ -118,7 +117,7 @@ fn read(name: &str, root: &Properties, player: &Properties, measured_ms: f64) ->
 }
 
 async fn properties(bus: &Connection, name: &str, interface: &'static str) -> anyhow::Result<Properties> {
-    let proxy = PropertiesProxy::builder(bus).destination(name.to_owned())?.path(PATH)?.build().await?;
+    let proxy = PropertiesProxy::builder(bus).destination(name.to_owned()).path(PATH).build().await?;
     Ok(proxy.get_all(InterfaceName::from_static_str(interface)?).await?)
 }
 
@@ -133,8 +132,8 @@ async fn watch(events: &mpsc::Sender<PlayerEvent>, commands: &mut mpsc::Receiver
     let bus = Connection::session().await.context("no session bus")?;
     let dbus = DBusProxy::new(&bus).await?;
     let signal = || MatchRule::builder().msg_type(message::Type::Signal);
-    let from_players = signal().path(PATH)?.build();
-    let coming_and_going = signal().sender("org.freedesktop.DBus")?.member("NameOwnerChanged")?.arg0ns(ROOT)?.build();
+    let from_players = signal().path(PATH).build()?;
+    let coming_and_going = signal().sender("org.freedesktop.DBus").member("NameOwnerChanged").arg0ns(ROOT).build()?;
     let mut changes = stream::select(MessageStream::for_match_rule(from_players, &bus, None).await?, MessageStream::for_match_rule(coming_and_going, &bus, None).await?);
     // When each playing player started, to tell the latest.
     let mut started: HashMap<String, u64> = HashMap::new();
@@ -220,17 +219,17 @@ mod tests {
 
     use super::*;
 
-    fn props(all: &[(&str, Value<'_>)]) -> Properties {
+    fn props(all: &[(&str, Variant<'_>)]) -> Properties {
         all.iter().map(|(k, v)| ((*k).to_owned(), v.try_to_owned().unwrap())).collect()
     }
 
     #[test]
     fn missing_and_odd_values_are_not_fatal() {
-        let metadata: HashMap<&str, Value<'_>> =
-            HashMap::from([("xesam:title", Value::from("Song")), ("xesam:artist", Value::from("Band")), ("mpris:length", Value::from(200_000_000_u64))]);
-        let s = read("org.mpris.MediaPlayer2.x", &Properties::new(), &props(&[("Metadata", Value::from(metadata)), ("PlaybackStatus", Value::from("Playing"))]), 5.0);
+        let metadata: HashMap<&str, Variant<'_>> =
+            HashMap::from([("xesam:title", Variant::from("Song")), ("xesam:artist", Variant::from("Band")), ("mpris:length", Variant::from(200_000_000_u64))]);
+        let s = read("org.mpris.MediaPlayer2.x", &Properties::new(), &props(&[("Metadata", Variant::from(metadata)), ("PlaybackStatus", Variant::from("Playing"))]), 5.0);
         assert_eq!((s.track.artist.as_str(), s.track.duration_ms, s.track.no_position, s.rate), ("Band", Some(200_000), true, 1.0));
-        let s = read("org.mpris.MediaPlayer2.x", &Properties::new(), &props(&[("Metadata", Value::from(7_u32)), ("Position", Value::from("soon"))]), 5.0);
+        let s = read("org.mpris.MediaPlayer2.x", &Properties::new(), &props(&[("Metadata", Variant::from(7_u32)), ("Position", Variant::from("soon"))]), 5.0);
         assert_eq!((s.track.title.as_str(), s.track.app_id.as_str(), s.rate), ("", "x", 0.0));
     }
 
@@ -256,12 +255,12 @@ mod tests {
             1_500_000
         }
         #[zbus(property)]
-        fn metadata(&self) -> HashMap<&str, Value<'_>> {
+        fn metadata(&self) -> HashMap<&str, Variant<'_>> {
             HashMap::from([
-                ("xesam:title", Value::from("Song")),
-                ("xesam:artist", Value::from(vec!["Band"])),
-                ("mpris:length", Value::from(200_000_000_i64)),
-                ("mpris:trackid", Value::from(ObjectPath::from_static_str_unchecked("/track/1"))),
+                ("xesam:title", Variant::from("Song")),
+                ("xesam:artist", Variant::from(vec!["Band"])),
+                ("mpris:length", Variant::from(200_000_000_i64)),
+                ("mpris:trackid", Variant::from(ObjectPath::from_static_str_unchecked("/track/1"))),
             ])
         }
     }
@@ -290,9 +289,8 @@ mod tests {
         assert_eq!(next(&mut got).await, PlayerEvent::Nothing);
 
         let told = Told::default();
-        let player = zbus::connection::Builder::session().unwrap();
-        let player = player.serve_at(PATH, Root).unwrap().serve_at(PATH, Fake(told.clone())).unwrap();
-        let player = player.name("org.mpris.MediaPlayer2.fake").unwrap().build().await.unwrap();
+        let player = zbus::connection::Builder::session().serve_at(PATH, Root).serve_at(PATH, Fake(told.clone()));
+        let player = player.name("org.mpris.MediaPlayer2.fake").build().await.unwrap();
 
         loop {
             if let PlayerEvent::Playing { track, elapsed_ms, rate, .. } = next(&mut got).await {

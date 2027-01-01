@@ -22,7 +22,7 @@ fn timeline(start: i64, end: i64, position: i64, updated: i64, now_ms: f64) -> T
         elapsed_ms: position.saturating_sub(start).max(0) as f64 / TICKS_PER_MS,
         // A time before 1970 means it was never set.
         measured_ms: if updated_ms > 0.0 { updated_ms.min(now_ms) } else { now_ms },
-        duration_ms: (length > 0).then(|| (length as f64 / TICKS_PER_MS) as u64),
+        duration_ms: (length > 0).then_some((length as f64 / TICKS_PER_MS) as u64),
         no_position: end == 0 && position == 0,
     }
 }

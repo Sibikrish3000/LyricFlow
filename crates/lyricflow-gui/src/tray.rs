@@ -166,7 +166,7 @@ mod system {
                     menu.push(MenuItem::Separator);
                 }
                 let label = name.to_owned();
-                let activate = Box::new(move |t: &mut Self| t.click(item));
+                let activate = Box::new(move |t: &mut Self, _| t.click(item));
                 menu.push(if matches!(item, Item::Settings | Item::Quit) {
                     StandardItem { label, activate, ..Default::default() }.into()
                 } else {

@@ -37,7 +37,11 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 tempfile = "3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = { version = "6", default-features = false, features = ["tokio"] }
+zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
+
+# The test's fake player serves an interface.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "6", default-features = false, features = ["service"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Foundation", "Media_Control"] }
