@@ -292,7 +292,7 @@ impl Core {
     }
 
     fn publish(&mut self) {
-        let busy = self.language_problem.then(|| "Translation is unavailable right now. Trying again shortly.".to_owned());
+        let busy = self.language_problem.then(|| "Some translation or romanization is unavailable right now. Trying again shortly.".to_owned());
         self.state.problem = self.settings_problem.clone().or(busy);
         self.out.send_if_modified(|old| {
             let changed = **old != self.state;
@@ -467,7 +467,8 @@ impl Core {
         let (http, store, translators, lines) = (self.http.clone(), self.store.clone(), self.translators.clone(), chosen.lyrics.lines.clone());
         self.extras_work.spawn(async move {
             let texts: Vec<String> = lines.iter().map(|l| l.text.clone()).collect();
-            let named = format!("{want:?}");
+            // The number is raised when the same wish gives something else.
+            let named = format!("2 {want:?}");
             if let Some(extras) = store.extras(&texts, &named) {
                 return Filled { extras, complete: true };
             }
@@ -798,6 +799,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut r = rig(dir.path(), &[source("a", |_| Ok(Some((WORD, Fit::LengthOff(3.0)))))]);
         r.play("One", "com.google.Chrome", 0.0).await;
+        r.until("question", |s| s.status == Status::NeedsPermission).await;
         r.engine.send(Command::Allow(true));
         let s = r.until("ready", |s| s.status == Status::Ready).await;
         assert!(s.timing_off && !s.synced());
