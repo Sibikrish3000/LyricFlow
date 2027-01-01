@@ -62,6 +62,11 @@ struct Cell<'a> {
 /// The cells a character takes. Where marks get no room, a Tamil or Hindi letter with its
 /// vowel signs is one cell, though it counts as two everywhere else.
 fn columns(g: &str, narrow_marks: bool) -> usize {
+    // Lyrics and titles come from outside: an escape code in one would command the terminal.
+    // No room here means `put` never writes it.
+    if g.contains(char::is_control) {
+        return 0;
+    }
     match g.chars().next() {
         Some(first) if narrow_marks && first.is_alphabetic() => first.width().unwrap_or(0),
         _ => g.width(),
@@ -565,6 +570,18 @@ mod tests {
             // Every cell up to there is sent to the terminal.
             let sent: Vec<u16> = Buffer::empty(b.area).diff(&b).iter().filter(|(_, row, _)| *row == y).map(|(x, ..)| *x).collect();
             assert!(!narrow_marks || (3..=a).filter(|x| b[(*x, y)].symbol() != " ").all(|x| sent.contains(&x)), "{sent:?}");
+        }
+    }
+
+    #[test]
+    fn escape_codes_never_reach_the_terminal() {
+        let evil = "a\x1b]52;c;AAAA\x07b\r\n\u{9b}2J";
+        let mut s = state(vec![words(&[(0, 1000, evil)])], 2000.0);
+        s.track.as_mut().unwrap().title = evil.into();
+        s.track.as_mut().unwrap().artist = evil.into();
+        for narrow_marks in [false, true] {
+            let b = render(&s, &View { narrow_marks, ..View::default() }, 60, 12);
+            assert!(b.content.iter().all(|c| !c.symbol().contains(char::is_control)));
         }
     }
 
