@@ -6,3 +6,10 @@ target/
 .remember/
 
 .DS_Store
+
+# Left over from the Python version: these can hold keys
+config.yaml
+.envrc
+.venv/
+venv/
+*.log
