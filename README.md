@@ -8,7 +8,22 @@ Word-by-word lyrics for whatever your computer is playing, in the terminal or fl
 
 ## Install
 
-There is no release yet, so build it from source with Rust 1.95 or newer:
+Packages are on the [releases page](https://github.com/Sibikrish3000/LyricFlow/releases):
+
+| System | Download | Install |
+|---|---|---|
+| macOS (Intel and Apple silicon) | `.dmg` | drag LyricFlow to Applications. It isn't notarized, so allow it once: `xattr -dr com.apple.quarantine /Applications/LyricFlow.app` |
+| Windows | `-setup.exe`, or `.zip` to run without installing | run it. SmartScreen warns, since it isn't signed |
+| Debian, Ubuntu | `.deb` | `sudo apt install ./lyricflow_*.deb` |
+| Fedora, openSUSE | `.rpm` | `sudo dnf install ./lyricflow-*.rpm` |
+| Arch | `PKGBUILD`, in the package-manager files | `makepkg -si` |
+| Other Linux | `.tar.gz` | unpack, and put the two programs on your `PATH` |
+
+Homebrew, winget and the AUR don't list LyricFlow yet. Each release includes the files for submitting it.
+
+## Build from source
+
+With Rust 1.95 or newer:
 
 ```sh
 git clone https://github.com/Sibikrish3000/LyricFlow.git
@@ -79,7 +94,7 @@ To find lyrics, the song's title and artist are sent to public lyric services. M
 
 The engine is the [`lyricflow-core`](crates/lyricflow-core) crate: add your own lyric source, player or translator. `docker/run.sh` builds and checks the Linux version from any machine with Docker.
 
-The earlier Python version is still in `lyricflow/`, and will be removed once the Rust apps have proven themselves.
+LyricFlow was first written in Python. That version is in the git history.
 
 ## License
 

@@ -1,18 +1,18 @@
 #!/bin/sh
 # Usage: packaging/macos.sh <folder with the two binaries> <version> <output folder>
+# Makes a .dmg with LyricFlow.app, which also carries the terminal program.
 set -eu
 bin=$1 version=$2 out=$3
 cd "$(dirname "$0")/.."
 . packaging/notices.sh
 
-name=lyricflow-$version-macos-universal
 stage=$(mktemp -d)
-app=$stage/$name/LyricFlow.app/Contents
+app=$stage/LyricFlow.app/Contents
 mkdir -p "$app/MacOS" "$out"
-cp "$bin/lyricflow-gui" "$app/MacOS/"
-cp "$bin/lyricflow" "$stage/$name/"
-notices "$stage/$name/licenses"
-cat > "$app/Info.plist" <<PLIST
+cp "$bin/lyricflow-gui" "$bin/lyricflow" "$app/MacOS/"
+notices "$app/Resources/licenses"
+ln -s /Applications "$stage/Applications"
+cat >"$app/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -28,5 +28,6 @@ cat > "$app/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 # ponytail: ad-hoc signature, so macOS warns on first open; notarising needs a paid Apple developer account.
-codesign --force --sign - "$stage/$name/LyricFlow.app"
-ditto -c -k --keepParent "$stage/$name" "$out/$name.zip"
+codesign --force --sign - "$app/MacOS/lyricflow"
+codesign --force --sign - "$stage/LyricFlow.app"
+hdiutil create -quiet -volname LyricFlow -srcfolder "$stage" -ov -format UDZO "$out/lyricflow-$version-macos-universal.dmg"

@@ -1,5 +1,6 @@
 #!/bin/sh
 # Usage: packaging/linux.sh <folder with the two binaries> <version> <output folder>
+# Makes a .deb, a .tar.gz, and an .rpm where rpmbuild is installed.
 set -eu
 bin=$1 version=$2 out=$3
 cd "$(dirname "$0")/.."
@@ -9,27 +10,39 @@ arch=$(dpkg --print-architecture)
 name=lyricflow-$version-linux-$(uname -m)
 stage=$(mktemp -d)
 mkdir -p "$out"
+out=$(cd "$out" && pwd)
+notices "$stage/licenses"
 
-root=$stage/deb
-mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/applications"
-install -m 755 "$bin/lyricflow" "$bin/lyricflow-gui" "$root/usr/bin/"
-install -m 644 packaging/lyricflow.desktop "$root/usr/share/applications/"
-notices "$root/usr/share/doc/lyricflow"
+# What an installed package holds, for the .deb and the .rpm.
+files=$stage/files
+mkdir -p "$files/usr/bin" "$files/usr/share/applications" "$files/usr/share/doc/lyricflow"
+install -m 755 "$bin/lyricflow" "$bin/lyricflow-gui" "$files/usr/bin/"
+install -m 644 packaging/lyricflow.desktop "$files/usr/share/applications/"
+install -m 644 "$stage"/licenses/* "$files/usr/share/doc/lyricflow/"
+
+cp -a "$files" "$stage/deb"
+mkdir "$stage/deb/DEBIAN"
 # The window libraries are loaded at run time, so nothing can work them out from the binaries.
-cat > "$root/DEBIAN/control" <<CONTROL
+cat >"$stage/deb/DEBIAN/control" <<CONTROL
 Package: lyricflow
 Version: $version
 Architecture: $arch
 Maintainer: LyricFlow <noreply@github.com>
-Depends: libc6, libssl3, libdbus-1-3, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libgl1, libegl1, libx11-6, libxcursor1, libxi6, libxrandr2
+Depends: libc6, libssl3 | libssl3t64, libdbus-1-3, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libgl1, libegl1, libx11-6, libxcursor1, libxi6, libxrandr2
 Section: sound
 Priority: optional
 Description: Word-by-word lyrics for whatever is playing
  A terminal app and a floating pop-over that follow your media player.
 CONTROL
-dpkg-deb --build --root-owner-group "$root" "$out/lyricflow_${version}_$arch.deb"
+dpkg-deb --build --root-owner-group "$stage/deb" "$out/lyricflow_${version}_$arch.deb"
+
+if command -v rpmbuild >/dev/null; then
+    rpmbuild -bb --quiet --define "_topdir $stage/rpm" --define "_rpmdir $out" \
+        --define '_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm' \
+        --define "version $version" --define "files $files" packaging/lyricflow.spec
+fi
 
 mkdir -p "$stage/$name"
 cp "$bin/lyricflow" "$bin/lyricflow-gui" packaging/lyricflow.desktop "$stage/$name/"
-notices "$stage/$name/licenses"
+cp -r "$stage/licenses" "$stage/$name/"
 tar -czf "$out/$name.tar.gz" -C "$stage" "$name"

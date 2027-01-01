@@ -3,7 +3,10 @@ name: Release
 on:
   push:
     tags: ['v*']
-  workflow_dispatch: # builds the packages without releasing them
+    # Changes to the packaging build and install every package, without releasing.
+    branches: [rust-rewrite, master]
+    paths: ['packaging/**', '.github/workflows/release.yml']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,7 +26,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libdbus-1-dev \
-            libxkbcommon-dev libwayland-dev libgl1-mesa-dev libfontconfig1-dev
+            libxkbcommon-dev libwayland-dev libgl1-mesa-dev libfontconfig1-dev rpm
       - run: rustup update stable && rustup default stable
       - name: Read the version, and check that the tag matches it
         shell: bash
@@ -40,6 +43,17 @@ jobs:
         run: |
           cargo build --locked --release
           packaging/linux.sh target/release "$VERSION" dist
+      - name: Install the .deb
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./dist/*.deb
+          lyricflow --version
+          lyricflow-gui --help
+      - name: Install the .rpm on Fedora
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest \
+            sh -c 'dnf install -y /dist/*.rpm && lyricflow --version && lyricflow-gui --help'
 
       - name: Build and package for macOS (Intel and Apple silicon in one)
         if: runner.os == 'macOS'
@@ -52,19 +66,48 @@ jobs:
             lipo -create -output "target/universal/$b" "target/aarch64-apple-darwin/release/$b" "target/x86_64-apple-darwin/release/$b"
           done
           packaging/macos.sh target/universal "$VERSION" dist
+      - name: Open the .dmg
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -quiet -mountpoint /tmp/dmg dist/*.dmg
+          codesign --verify --deep --strict /tmp/dmg/LyricFlow.app
+          /tmp/dmg/LyricFlow.app/Contents/MacOS/lyricflow --version
+          /tmp/dmg/LyricFlow.app/Contents/MacOS/lyricflow-gui --help
+          hdiutil detach -quiet /tmp/dmg
 
-      - name: Build and package for Windows
+      - name: Build for Windows
+        if: runner.os == 'Windows'
+        run: cargo build --locked --release
+      - name: Gather the Windows files
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          . packaging/notices.sh
+          mkdir -p dist stage
+          cp target/release/lyricflow.exe target/release/lyricflow-gui.exe stage/
+          notices stage/licenses
+      - name: Make the zip and the installer
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          cargo build --locked --release
+          Compress-Archive -Path stage/* -DestinationPath "dist/lyricflow-$env:VERSION-windows-x86_64.zip"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DVersion=$env:VERSION" "/DStage=$PWD\stage" packaging\windows.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $name = "lyricflow-$env:VERSION-windows-x86_64"
-          New-Item -ItemType Directory -Force "dist", "$name/licenses" | Out-Null
-          Copy-Item target/release/lyricflow.exe, target/release/lyricflow-gui.exe $name
-          Copy-Item LICENSE, THIRD_PARTY.md, crates/lyricflow-core/assets/LICENSE-unidic.txt "$name/licenses"
-          Copy-Item crates/lyricflow-core/vendor/mediaremote-adapter/LICENSE "$name/licenses/LICENSE-mediaremote-adapter.txt"
-          Compress-Archive -Path $name -DestinationPath "dist/$name.zip"
+      - name: Install and uninstall it
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist/*-setup.exe
+          Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/TASKS=path' -Wait
+          $app = "$env:LOCALAPPDATA\Programs\LyricFlow"
+          & "$app\lyricflow.exe" --version
+          if ($LASTEXITCODE) { exit 1 }
+          if ([Environment]::GetEnvironmentVariable('Path', 'User') -notlike "*$app*") { throw 'not added to PATH' }
+          Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
+          Start-Sleep 5
+          if (Test-Path "$app\lyricflow.exe") { throw 'still there after uninstalling' }
 
       - uses: actions/upload-artifact@v7
         with:
@@ -72,9 +115,42 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  managers:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Write the Arch, Homebrew and winget files
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          sh packaging/manifests.sh "$version" dist manifests
+          ruby -c manifests/homebrew/Casks/lyricflow.rb
+      - name: Build and install the Arch package
+        run: |
+          mkdir arch
+          cp manifests/aur/PKGBUILD dist/*-linux-x86_64.tar.gz arch/
+          docker run --rm -v "$PWD/arch:/work" archlinux:latest bash -euc '
+            pacman -Syu --noconfirm --needed base-devel openssl dbus fontconfig libxkbcommon libxkbcommon-x11 wayland libglvnd libx11 libxcursor libxi libxrandr
+            useradd -m builder
+            cp /work/* /home/builder/
+            chown -R builder /home/builder
+            su builder -c "cd && makepkg"
+            pacman -U --noconfirm /home/builder/*.pkg.tar.zst
+            lyricflow --version
+            lyricflow-gui --help'
+      - run: tar -czf "dist/lyricflow-package-manager-files.tar.gz" -C manifests .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-manager-files
+          path: dist/lyricflow-package-manager-files.tar.gz
+
   release:
     if: github.ref_type == 'tag'
-    needs: package
+    needs: [package, managers]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -87,5 +163,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          (cd dist && sha256sum * > SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --generate-notes --verify-tag
+          (cd dist && sha256sum * > ../SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* SHA256SUMS --repo "$GITHUB_REPOSITORY" --draft --generate-notes --verify-tag
