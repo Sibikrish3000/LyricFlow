@@ -1,6 +1,6 @@
 # LyricFlow in Rust: design
 
-Status: reviewed, awaiting the owner's approval. Date: 2027-01-01.
+Status: approved by the owner. Date: 2027-01-01.
 
 ## Intent
 
@@ -35,7 +35,7 @@ Rewrite LyricFlow from Python to Rust. It notices whatever song the system is pl
 - **Licence: GPL-3.0-only**, replacing MIT (owner's decision). Code is adapted from aeri, Prism, and possibly Lyrimuse, all GPL-3.0. Each adapted file names its origin, and a `THIRD_PARTY` file lists them, including mediaremote-adapter (BSD-3-Clause).
 - **macOS first**, as it is the only platform available for testing. Linux (MPRIS) and Windows (SMTC) follow behind the same trait. Code outside the player modules and window tweaks stays portable.
 - Since macOS 15.4 ordinary apps cannot read Now Playing. We bundle **mediaremote-adapter** (owner's decision), run through `/usr/bin/perl`.
-- **The first version is installed from source by developers, with one command (owner's decision).** App bundle, signing, notarization and downloads are later work. Building the helper needs CMake and Apple's command line tools, and the README says so.
+- **The first version is installed from source by developers, with one command (owner's decision).** App bundle, signing, notarization and downloads are later work. Building the helper needs Apple's command line tools, and the README says so.
 - Lyric services are unofficial and can change or vanish. No single one may be essential.
 
 ## Approaches considered
@@ -54,7 +54,7 @@ A Cargo workspace replacing the Python tree:
 crates/lyricflow-core/   engine (library)
 crates/lyricflow-cli/    binary `lyricflow`
 crates/lyricflow-gui/    binary `lyricflow-gui`
-vendor/mediaremote-adapter/
+crates/lyricflow-core/vendor/mediaremote-adapter/
 ```
 
 Flow: player → track and position → cache or sources → match and choose → romanize/translate → state → front ends.

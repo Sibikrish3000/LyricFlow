@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use lyricflow_core::{Command, Engine, PlayerCommand, State, Status, Timing, now_ms};
+use lyricflow_core::{Command, Engine, PlayerCommand, State, Status, now_ms};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use tokio::sync::mpsc;
 
@@ -67,15 +67,8 @@ async fn next_frame(s: &State, now: f64) {
     if !s.playing() {
         return std::future::pending().await;
     }
-    let Some(lyrics) = s.lyrics.as_ref().filter(|_| s.synced()) else {
-        return tokio::time::sleep(next_second(s, now)).await;
-    };
-    if lyrics.timing() == Timing::Word {
-        return tokio::time::sleep(FRAME).await;
-    }
-    let at = s.lyric_ms(now);
-    let line = lyrics.lines.iter().filter_map(|l| l.start_ms).find(|ms| *ms > at).map(|ms| Duration::from_secs_f64((ms - at) as f64 / s.clock.rate / 1000.0));
-    tokio::time::sleep(next_second(s, now).min(line.unwrap_or(Duration::MAX)).max(Duration::from_millis(5))).await;
+    let lyrics = s.moves_in(now).unwrap_or(Duration::MAX).max(FRAME);
+    tokio::time::sleep(next_second(s, now).min(lyrics)).await;
 }
 
 /// Until the clock shows another second.
@@ -188,7 +181,7 @@ fn allow(yes: bool, send: impl Fn(Command)) -> bool {
 mod tests {
     use std::cell::RefCell;
 
-    use lyricflow_core::{Clock, Line, Lyrics, Track};
+    use lyricflow_core::{Clock, Line, Lyrics, Timing, Track};
 
     use super::*;
 

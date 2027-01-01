@@ -9,13 +9,15 @@ license.workspace = true
 [dependencies]
 lyricflow-core = { path = "../lyricflow-core" }
 anyhow.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["signal"] }
 # glow rather than wgpu: smaller, quicker to build, and transparent windows work.
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "system_fonts", "accesskit"] }
+# The versions eframe uses.
+fontique = "0.13"
+winit = { version = "0.30", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication", "NSView", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSView", "NSWindow"] }
 raw-window-handle = "0.6"
 tray-icon = { version = "0.29", default-features = false }

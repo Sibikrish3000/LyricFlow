@@ -71,6 +71,15 @@ impl State {
         (!self.timing_off || self.song.trust_timing) && self.lyrics.as_ref().is_some_and(|l| l.timing() > Timing::Plain)
     }
 
+    /// How long until the lyrics look different: zero while a word is being sung, `None` when
+    /// nothing moves by itself.
+    pub fn moves_in(&self, now_ms: f64) -> Option<Duration> {
+        let lyrics = self.lyrics.as_ref().filter(|_| self.playing() && self.synced())?;
+        let at = self.lyric_ms(now_ms);
+        // Positions are whole milliseconds, rounded down: one more makes sure it has changed.
+        lyrics.next_change(at).map(|next| if next == at { Duration::ZERO } else { Duration::from_secs_f64((next - at + 1) as f64 / self.clock.rate / 1000.0) })
+    }
+
     pub fn playing(&self) -> bool {
         self.track.is_some() && self.clock.rate > 0.0
     }

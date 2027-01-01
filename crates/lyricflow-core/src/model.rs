@@ -102,6 +102,15 @@ impl Lyrics {
     pub fn current(&self, ms: i64) -> Option<usize> {
         self.lines.iter().rposition(|l| l.start_ms.is_some_and(|s| s <= ms))
     }
+
+    /// When what is shown changes next: `ms` itself while a word is being sung.
+    pub fn next_change(&self, ms: i64) -> Option<i64> {
+        let words = || self.lines.iter().flat_map(|l| l.words.iter().chain(&l.background));
+        if words().any(|w| (w.start_ms..w.end_ms).contains(&ms)) {
+            return Some(ms);
+        }
+        words().map(|w| w.start_ms).chain(self.lines.iter().filter_map(|l| l.start_ms)).filter(|s| *s > ms).min()
+    }
 }
 
 #[cfg(test)]
@@ -126,6 +135,13 @@ mod tests {
     fn a_word_without_length_does_not_divide_by_zero() {
         let line = Line { start_ms: Some(0), text: "hey".into(), words: vec![word(5, 5, "hey")], ..Default::default() };
         assert_eq!(line.sung_chars(5), 3.0);
+    }
+
+    #[test]
+    fn next_change_is_now_while_a_word_is_sung() {
+        let line = Line { start_ms: Some(1000), text: "a b".into(), words: vec![word(1000, 1400, "a "), word(2000, 2300, "b")], ..Default::default() };
+        let l = Lyrics { source: String::new(), lines: vec![line] };
+        assert_eq!([0, 1200, 1400, 2299, 2300].map(|ms| l.next_change(ms)), [Some(1000), Some(1200), Some(2000), Some(2299), None]);
     }
 
     #[test]
