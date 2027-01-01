@@ -1,11 +1,13 @@
+//! Adapted from aeri's japanese.rs (GPL-3.0-only), https://github.com/grapedjuice/aeri.
+//!
 //! Japanese lyrics in rōmaji, read on this computer rather than online. lindera, the Rust
 //! port of the kuromoji analyzer, splits a line into words with the IPADIC dictionary and
 //! gives each one's reading in context (滲んで is にじんで, 今日は is きょうは), which is
 //! then written in Hepburn: っ doubles the consonant after it, は and へ said as particles
 //! are "wa" and "e", and a verb keeps its endings (滲んで is "nijinde"). Kanji IPADIC has
 //! no reading for (嗤う, 其処, 上々) are looked up in a list taken from UniDic, a larger
-//! dictionary, of just those words (`assets/japanese/unidic.tsv`, 0.6 MB, built in). A line
-//! with a word neither has goes to the online romanization instead.
+//! dictionary, of just those words (`assets/unidic.tsv`, 0.6 MB, built in). A line
+//! with a word neither has is left to the online romanization.
 //!
 //! The dictionary is 47 MB, too big to build into the app: lindera's own build of it (a
 //! 10.5 MB zip) is fetched from its release the first time romanization is on for a
@@ -170,7 +172,7 @@ impl Reader {
     }
 }
 
-/// The longest of UniDic's words that IPADIC can't read (`assets/japanese/unidic.tsv`)
+/// The longest of UniDic's words that IPADIC can't read (`assets/unidic.tsv`)
 /// that `text` starts with.
 fn unidic(text: &str) -> Option<Word> {
     // Kana compared as hiragana, so okurigana in katakana is found too: 掻ッ攫ッ is 掻っ攫っ.
@@ -180,7 +182,7 @@ fn unidic(text: &str) -> Option<Word> {
     static WORDS: std::sync::OnceLock<(Words, usize)> = std::sync::OnceLock::new();
     let (words, longest) = WORDS.get_or_init(|| {
         let mut words = Words::new();
-        for l in include_str!("../assets/japanese/unidic.tsv").lines().filter(|l| !l.starts_with('#')) {
+        for l in include_str!("../assets/unidic.tsv").lines().filter(|l| !l.starts_with('#')) {
             let mut f = l.split('\t');
             if let (Some(surface), Some(reading), Some(kind)) = (f.next(), f.next(), f.next()) {
                 words.entry(hiragana(surface)).or_default().push((reading, kind));
@@ -305,7 +307,9 @@ fn romanize_with(line: &str, read: impl Fn(&str) -> Option<Vec<Word>>) -> Option
     let chars: Vec<char> = line.chars().collect();
     let line: String = (0..chars.len())
         .map(|i| match chars[i] {
-            d @ '1'..='9' if (i == 0 || !chars[i - 1].is_alphanumeric()) && chars.get(i + 1).is_some_and(|&n| japanese(n)) => ['一', '二', '三', '四', '五', '六', '七', '八', '九'][d as usize - '1' as usize],
+            d @ '1'..='9' if (i == 0 || !chars[i - 1].is_alphanumeric()) && chars.get(i + 1).is_some_and(|&n| japanese(n)) => {
+                ['一', '二', '三', '四', '五', '六', '七', '八', '九'][d as usize - '1' as usize]
+            }
             c => c,
         })
         .collect();
@@ -358,7 +362,7 @@ fn romanize_with(line: &str, read: impl Fn(&str) -> Option<Vec<Word>>) -> Option
     }
     let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
     // Other scripts in the line (あ 안녕) aren't read here: the line goes online whole.
-    (!out.is_empty() && !crate::translate::non_latin(&out)).then_some(out)
+    (!out.is_empty() && !crate::language::non_latin(&out)).then_some(out)
 }
 
 /// Whether `chars[i]` opens on what follows: a bracket, or a straight quote at the start
@@ -402,7 +406,16 @@ fn romaji(words: &[Word]) -> Option<String> {
             None => match &w.reading {
                 // 何 is なに and なん alike to the dictionary; it's said なん before a t, d or n
                 // sound (何の, 何だ, 何と), なに before the rest (何が, 何も, 何に).
-                Some(r) if w.surface == "何" && r == "ナニ" && words.get(i + 1).and_then(|n| n.reading.as_deref()).is_some_and(|n| n.starts_with(['タ', 'チ', 'ツ', 'テ', 'ト', 'ダ', 'デ', 'ド', 'ナ', 'ヌ', 'ネ', 'ノ'])) => "ナン".to_owned(),
+                Some(r)
+                    if w.surface == "何"
+                        && r == "ナニ"
+                        && words
+                            .get(i + 1)
+                            .and_then(|n| n.reading.as_deref())
+                            .is_some_and(|n| n.starts_with(['タ', 'チ', 'ツ', 'テ', 'ト', 'ダ', 'デ', 'ド', 'ナ', 'ヌ', 'ネ', 'ノ'])) =>
+                {
+                    "ナン".to_owned()
+                }
                 Some(r) => r.clone(),
                 // Kana the dictionary doesn't know (names, made-up words) read as written.
                 None if w.surface.chars().all(is_kana) => katakana(&w.surface),
@@ -481,8 +494,26 @@ fn hepburn(kana: &str) -> String {
     for c in kana.chars() {
         // ゝ and ゞ repeat the kana before them, ゞ voiced: いすゞ is いすず.
         const VOICED: [(char, char); 20] = [
-            ('カ', 'ガ'), ('キ', 'ギ'), ('ク', 'グ'), ('ケ', 'ゲ'), ('コ', 'ゴ'), ('サ', 'ザ'), ('シ', 'ジ'), ('ス', 'ズ'), ('セ', 'ゼ'), ('ソ', 'ゾ'),
-            ('タ', 'ダ'), ('チ', 'ヂ'), ('ツ', 'ヅ'), ('テ', 'デ'), ('ト', 'ド'), ('ハ', 'バ'), ('ヒ', 'ビ'), ('フ', 'ブ'), ('ヘ', 'ベ'), ('ホ', 'ボ'),
+            ('カ', 'ガ'),
+            ('キ', 'ギ'),
+            ('ク', 'グ'),
+            ('ケ', 'ゲ'),
+            ('コ', 'ゴ'),
+            ('サ', 'ザ'),
+            ('シ', 'ジ'),
+            ('ス', 'ズ'),
+            ('セ', 'ゼ'),
+            ('ソ', 'ゾ'),
+            ('タ', 'ダ'),
+            ('チ', 'ヂ'),
+            ('ツ', 'ヅ'),
+            ('テ', 'デ'),
+            ('ト', 'ド'),
+            ('ハ', 'バ'),
+            ('ヒ', 'ビ'),
+            ('フ', 'ブ'),
+            ('ヘ', 'ベ'),
+            ('ホ', 'ボ'),
         ];
         let repeat = chars.last().copied().filter(|_| matches!(c, 'ヽ' | 'ヾ'));
         chars.push(match repeat {
@@ -536,39 +567,163 @@ fn hepburn(kana: &str) -> String {
 /// Two kana said as one syllable: a consonant and a small ャュョ, or the sounds katakana
 /// spells for loanwords.
 const DIGRAPHS: &[(&str, &str)] = &[
-    ("キャ", "kya"), ("キュ", "kyu"), ("キョ", "kyo"), ("ギャ", "gya"), ("ギュ", "gyu"), ("ギョ", "gyo"),
-    ("シャ", "sha"), ("シュ", "shu"), ("ショ", "sho"), ("シェ", "she"), ("ジャ", "ja"), ("ジュ", "ju"), ("ジョ", "jo"), ("ジェ", "je"),
-    ("チャ", "cha"), ("チュ", "chu"), ("チョ", "cho"), ("チェ", "che"), ("ヂャ", "ja"), ("ヂュ", "ju"), ("ヂョ", "jo"),
-    ("ニャ", "nya"), ("ニュ", "nyu"), ("ニョ", "nyo"), ("ヒャ", "hya"), ("ヒュ", "hyu"), ("ヒョ", "hyo"),
-    ("ビャ", "bya"), ("ビュ", "byu"), ("ビョ", "byo"), ("ピャ", "pya"), ("ピュ", "pyu"), ("ピョ", "pyo"),
-    ("ミャ", "mya"), ("ミュ", "myu"), ("ミョ", "myo"), ("リャ", "rya"), ("リュ", "ryu"), ("リョ", "ryo"),
-    ("ファ", "fa"), ("フィ", "fi"), ("フェ", "fe"), ("フォ", "fo"), ("フュ", "fyu"),
-    ("ティ", "ti"), ("ディ", "di"), ("トゥ", "tu"), ("ドゥ", "du"), ("テュ", "tyu"), ("デュ", "dyu"),
-    ("ウィ", "wi"), ("ウェ", "we"), ("ウォ", "wo"), ("イェ", "ye"),
-    ("ヴァ", "va"), ("ヴィ", "vi"), ("ヴェ", "ve"), ("ヴォ", "vo"), ("ヴュ", "vyu"),
-    ("ツァ", "tsa"), ("ツィ", "tsi"), ("ツェ", "tse"), ("ツォ", "tso"),
-    ("クァ", "kwa"), ("クィ", "kwi"), ("クェ", "kwe"), ("クォ", "kwo"), ("グァ", "gwa"),
-    ("スィ", "si"), ("ズィ", "zi"),
+    ("キャ", "kya"),
+    ("キュ", "kyu"),
+    ("キョ", "kyo"),
+    ("ギャ", "gya"),
+    ("ギュ", "gyu"),
+    ("ギョ", "gyo"),
+    ("シャ", "sha"),
+    ("シュ", "shu"),
+    ("ショ", "sho"),
+    ("シェ", "she"),
+    ("ジャ", "ja"),
+    ("ジュ", "ju"),
+    ("ジョ", "jo"),
+    ("ジェ", "je"),
+    ("チャ", "cha"),
+    ("チュ", "chu"),
+    ("チョ", "cho"),
+    ("チェ", "che"),
+    ("ヂャ", "ja"),
+    ("ヂュ", "ju"),
+    ("ヂョ", "jo"),
+    ("ニャ", "nya"),
+    ("ニュ", "nyu"),
+    ("ニョ", "nyo"),
+    ("ヒャ", "hya"),
+    ("ヒュ", "hyu"),
+    ("ヒョ", "hyo"),
+    ("ビャ", "bya"),
+    ("ビュ", "byu"),
+    ("ビョ", "byo"),
+    ("ピャ", "pya"),
+    ("ピュ", "pyu"),
+    ("ピョ", "pyo"),
+    ("ミャ", "mya"),
+    ("ミュ", "myu"),
+    ("ミョ", "myo"),
+    ("リャ", "rya"),
+    ("リュ", "ryu"),
+    ("リョ", "ryo"),
+    ("ファ", "fa"),
+    ("フィ", "fi"),
+    ("フェ", "fe"),
+    ("フォ", "fo"),
+    ("フュ", "fyu"),
+    ("ティ", "ti"),
+    ("ディ", "di"),
+    ("トゥ", "tu"),
+    ("ドゥ", "du"),
+    ("テュ", "tyu"),
+    ("デュ", "dyu"),
+    ("ウィ", "wi"),
+    ("ウェ", "we"),
+    ("ウォ", "wo"),
+    ("イェ", "ye"),
+    ("ヴァ", "va"),
+    ("ヴィ", "vi"),
+    ("ヴェ", "ve"),
+    ("ヴォ", "vo"),
+    ("ヴュ", "vyu"),
+    ("ツァ", "tsa"),
+    ("ツィ", "tsi"),
+    ("ツェ", "tse"),
+    ("ツォ", "tso"),
+    ("クァ", "kwa"),
+    ("クィ", "kwi"),
+    ("クェ", "kwe"),
+    ("クォ", "kwo"),
+    ("グァ", "gwa"),
+    ("スィ", "si"),
+    ("ズィ", "zi"),
 ];
 
 const SINGLE: &[(char, &str)] = &[
-    ('ア', "a"), ('イ', "i"), ('ウ', "u"), ('エ', "e"), ('オ', "o"),
-    ('カ', "ka"), ('キ', "ki"), ('ク', "ku"), ('ケ', "ke"), ('コ', "ko"),
-    ('ガ', "ga"), ('ギ', "gi"), ('グ', "gu"), ('ゲ', "ge"), ('ゴ', "go"),
-    ('サ', "sa"), ('シ', "shi"), ('ス', "su"), ('セ', "se"), ('ソ', "so"),
-    ('ザ', "za"), ('ジ', "ji"), ('ズ', "zu"), ('ゼ', "ze"), ('ゾ', "zo"),
-    ('タ', "ta"), ('チ', "chi"), ('ツ', "tsu"), ('テ', "te"), ('ト', "to"),
-    ('ダ', "da"), ('ヂ', "ji"), ('ヅ', "zu"), ('デ', "de"), ('ド', "do"),
-    ('ナ', "na"), ('ニ', "ni"), ('ヌ', "nu"), ('ネ', "ne"), ('ノ', "no"),
-    ('ハ', "ha"), ('ヒ', "hi"), ('フ', "fu"), ('ヘ', "he"), ('ホ', "ho"),
-    ('バ', "ba"), ('ビ', "bi"), ('ブ', "bu"), ('ベ', "be"), ('ボ', "bo"),
-    ('パ', "pa"), ('ピ', "pi"), ('プ', "pu"), ('ペ', "pe"), ('ポ', "po"),
-    ('マ', "ma"), ('ミ', "mi"), ('ム', "mu"), ('メ', "me"), ('モ', "mo"),
-    ('ヤ', "ya"), ('ユ', "yu"), ('ヨ', "yo"),
-    ('ラ', "ra"), ('リ', "ri"), ('ル', "ru"), ('レ', "re"), ('ロ', "ro"),
-    ('ワ', "wa"), ('ヰ', "i"), ('ヱ', "e"), ('ヲ', "o"), ('ヴ', "vu"),
-    ('ァ', "a"), ('ィ', "i"), ('ゥ', "u"), ('ェ', "e"), ('ォ', "o"),
-    ('ャ', "ya"), ('ュ', "yu"), ('ョ', "yo"), ('ヮ', "wa"), ('ヵ', "ka"), ('ヶ', "ke"),
+    ('ア', "a"),
+    ('イ', "i"),
+    ('ウ', "u"),
+    ('エ', "e"),
+    ('オ', "o"),
+    ('カ', "ka"),
+    ('キ', "ki"),
+    ('ク', "ku"),
+    ('ケ', "ke"),
+    ('コ', "ko"),
+    ('ガ', "ga"),
+    ('ギ', "gi"),
+    ('グ', "gu"),
+    ('ゲ', "ge"),
+    ('ゴ', "go"),
+    ('サ', "sa"),
+    ('シ', "shi"),
+    ('ス', "su"),
+    ('セ', "se"),
+    ('ソ', "so"),
+    ('ザ', "za"),
+    ('ジ', "ji"),
+    ('ズ', "zu"),
+    ('ゼ', "ze"),
+    ('ゾ', "zo"),
+    ('タ', "ta"),
+    ('チ', "chi"),
+    ('ツ', "tsu"),
+    ('テ', "te"),
+    ('ト', "to"),
+    ('ダ', "da"),
+    ('ヂ', "ji"),
+    ('ヅ', "zu"),
+    ('デ', "de"),
+    ('ド', "do"),
+    ('ナ', "na"),
+    ('ニ', "ni"),
+    ('ヌ', "nu"),
+    ('ネ', "ne"),
+    ('ノ', "no"),
+    ('ハ', "ha"),
+    ('ヒ', "hi"),
+    ('フ', "fu"),
+    ('ヘ', "he"),
+    ('ホ', "ho"),
+    ('バ', "ba"),
+    ('ビ', "bi"),
+    ('ブ', "bu"),
+    ('ベ', "be"),
+    ('ボ', "bo"),
+    ('パ', "pa"),
+    ('ピ', "pi"),
+    ('プ', "pu"),
+    ('ペ', "pe"),
+    ('ポ', "po"),
+    ('マ', "ma"),
+    ('ミ', "mi"),
+    ('ム', "mu"),
+    ('メ', "me"),
+    ('モ', "mo"),
+    ('ヤ', "ya"),
+    ('ユ', "yu"),
+    ('ヨ', "yo"),
+    ('ラ', "ra"),
+    ('リ', "ri"),
+    ('ル', "ru"),
+    ('レ', "re"),
+    ('ロ', "ro"),
+    ('ワ', "wa"),
+    ('ヰ', "i"),
+    ('ヱ', "e"),
+    ('ヲ', "o"),
+    ('ヴ', "vu"),
+    ('ァ', "a"),
+    ('ィ', "i"),
+    ('ゥ', "u"),
+    ('ェ', "e"),
+    ('ォ', "o"),
+    ('ャ', "ya"),
+    ('ュ', "yu"),
+    ('ョ', "yo"),
+    ('ヮ', "wa"),
+    ('ヵ', "ka"),
+    ('ヶ', "ke"),
 ];
 
 #[cfg(test)]
@@ -900,113 +1055,11 @@ mod tests {
     #[test]
     fn the_dictionary_is_the_one_for_this_lindera() {
         // Line by line: a Windows checkout has the file with CRLF.
-        let lock = include_str!("../Cargo.lock");
+        let lock = include_str!("../../../Cargo.lock");
         let lindera = lock.split("[[package]]").find(|p| p.lines().any(|l| l.trim_end() == "name = \"lindera\""));
         let version = lindera.and_then(|p| p.lines().find_map(|l| l.trim_end().strip_prefix("version = \""))).map(|v| v.trim_end_matches('"'));
         let version = version.expect("lindera in Cargo.lock");
         assert_eq!(DICT, format!("lindera-ipadic-{version}"));
         assert!(URL.ends_with(&format!("/v{version}/lindera-ipadic-{version}.zip")));
-    }
-
-    /// Writes `assets/japanese/unidic.tsv`: the words of UniDic that IPADIC has no reading
-    /// for, from `lex.csv` of unidic-mecab-2.1.2_src.zip (clrd.ninjal.ac.jp/unidic_archive)
-    /// and the IPADIC folder the app downloads:
-    /// `UNIDIC_LEX=…/lex.csv IPADIC=…/lindera-ipadic-7.4.2 cargo test --locked write_unidic -- --ignored`
-    #[test]
-    #[ignore = "needs UniDic's source and IPADIC"]
-    fn write_unidic() {
-        let lex = std::fs::read_to_string(std::env::var("UNIDIC_LEX").expect("UNIDIC_LEX")).unwrap();
-        let ipadic = lindera::dictionary::load_fs_dictionary(Path::new(&std::env::var("IPADIC").expect("IPADIC"))).unwrap();
-        let reader = Reader(Segmenter::new(Mode::Normal, ipadic, None));
-        let unreadable = |s: &str| {
-            let mut tokens = reader.0.segment(Cow::Borrowed(s)).unwrap();
-            tokens.iter_mut().any(|t| {
-                let surface = t.surface.to_string();
-                Word::new(&surface, &t.details()).unread()
-            })
-        };
-        let mut best: std::collections::BTreeMap<(&str, bool), (i32, String, String)> = std::collections::BTreeMap::new();
-        let mut checked: std::collections::HashMap<&str, bool> = std::collections::HashMap::new();
-        for row in lex.lines().filter(|l| !l.starts_with('"')) {
-            let f: Vec<&str> = row.split(',').collect();
-            let [surface, _, _, cost, pos, sub, _, _, conj, form, lemma_reading, _, _, pron, ..] = f[..] else { continue };
-            // Today's words: no classical inflections, old kana or names.
-            let classical = conj.starts_with("文語") || form.starts_with("已然形") || form.starts_with("ク語法") || surface.contains(['ゐ', 'ゑ', 'ヰ', 'ヱ']);
-            let kind = match (pos, sub) {
-                (_, "固有名詞") => continue,
-                ("名詞", _) => "n",
-                ("代名詞", _) => "r",
-                ("形状詞", _) => "a",
-                ("動詞", _) => "v",
-                ("形容詞", _) => "j",
-                ("副詞", _) => "d",
-                ("接尾辞", _) => "s",
-                ("接頭辞", _) => "p",
-                ("感動詞", _) => "i",
-                ("接続詞", _) => "c",
-                ("連体詞", _) => "t",
-                _ => continue,
-            };
-            let form = match form.split('-').collect::<Vec<_>>()[..] {
-                _ if !matches!(kind, "v" | "j") => "",
-                ["未然形", ..] => "0",
-                ["連用形", "一般" | "省略" | "ニ" | "融合"] => "1",
-                ["連用形", ..] => "t",
-                ["終止形" | "連体形" | "意志推量形", ..] => "b",
-                ["仮定形", ..] => "k",
-                ["命令形", ..] => "m",
-                ["語幹", ..] => "g",
-                _ => "",
-            };
-            let reading = spelled(pron, lemma_reading);
-            let Ok(cost) = cost.parse::<i32>() else { continue };
-            if classical || !surface.chars().any(is_kanji) || reading.is_empty() || !reading.chars().all(|c| matches!(c as u32, 0x30A1..=0x30FA | 0x30FC)) {
-                continue;
-            }
-            // The most usual reading of a spelling, the one UniDic finds cheapest; and as a
-            // prefix, which reads differently before a word (仄 is ソク, 仄暗い ほのぐらい).
-            let key = (surface, kind == "p");
-            if best.get(&key).is_none_or(|b| cost < b.0) && *checked.entry(surface).or_insert_with(|| unreadable(surface)) {
-                best.insert(key, (cost, reading, format!("{kind}{form}")));
-            }
-        }
-        let mut out = String::from(
-            "# Words IPADIC has no reading for, from UniDic (unidic-mecab 2.1.2, BSD license, see\n\
-             # LICENSE-unidic.txt), for japanese.rs. Written by japanese::tests::write_unidic.\n\
-             # Spelling, reading, kind: n noun, r pronoun, a na-adjective, v verb, j adjective,\n\
-             # d adverb, s suffix, p prefix, i interjection, c conjunction, t adnominal; then for\n\
-             # verbs and adjectives, the form: 0 irrealis, 1 continuative, t before た,\n\
-             # b dictionary, k conditional, m imperative, g stem.\n",
-        );
-        for ((surface, _), (_, reading, kind)) in best {
-            out += &format!("{surface}\t{reading}\t{kind}\n");
-        }
-        std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/japanese/unidic.tsv"), out).unwrap();
-    }
-
-    /// UniDic's pronunciation (トーキョー) spelled the way the reading is written (トウキョウ),
-    /// after its dictionary form's reading where they agree; a long sound past that, in an
-    /// ending, as ウ after o and イ after e (ワラオー is ワラオウ).
-    fn spelled(pron: &str, lemma_reading: &str) -> String {
-        let lemma: Vec<char> = lemma_reading.chars().collect();
-        let mut out = String::new();
-        let mut apart = false;
-        for (k, p) in pron.chars().enumerate() {
-            match lemma.get(k).copied().filter(|_| !apart) {
-                Some(l) if l == p => out.push(p),
-                Some(l) if p == 'ー' && matches!(l, 'ア' | 'イ' | 'ウ' | 'エ' | 'オ') => out.push(l),
-                _ => {
-                    apart = true;
-                    let vowel = hepburn(&out).chars().last();
-                    out.push(match (p, vowel) {
-                        ('ー', Some('o' | 'u')) => 'ウ',
-                        ('ー', Some('e' | 'i')) => 'イ',
-                        ('ー', Some('a')) => 'ア',
-                        _ => p,
-                    });
-                }
-            }
-        }
-        out
     }
 }

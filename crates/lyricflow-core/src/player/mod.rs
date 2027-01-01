@@ -13,7 +13,12 @@ use crate::model::Track;
 pub enum PlayerEvent {
     /// Sent on every change: a new song, pause, seek. `measured_ms` is the Unix time at
     /// which `elapsed_ms` was true; `rate` is 0 while paused.
-    Playing { track: Track, elapsed_ms: f64, measured_ms: f64, rate: f64 },
+    Playing {
+        track: Track,
+        elapsed_ms: f64,
+        measured_ms: f64,
+        rate: f64,
+    },
     Nothing,
     /// The player can't be read. Later events mean it recovered.
     Error(String),

@@ -1,5 +1,10 @@
 use serde::{Deserialize, Serialize};
 
+/// Removes characters that could command a terminal. Titles and lyrics are strangers' text.
+pub(crate) fn clean(s: &mut String) {
+    s.retain(|c| !c.is_control());
+}
+
 /// The song a player reports.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Track {
@@ -47,20 +52,25 @@ impl Line {
         if self.words.is_empty() {
             return if self.start_ms.is_some_and(|s| ms >= s) { total } else { 0.0 };
         }
-        let mut sung = 0.0;
-        for w in &self.words {
-            if ms < w.start_ms {
-                break;
-            }
-            let len = w.text.trim_end().chars().count() as f32;
-            if ms < w.end_ms {
-                sung += len * (ms - w.start_ms) as f32 / (w.end_ms - w.start_ms) as f32;
-                break;
-            }
-            sung += w.text.chars().count() as f32;
-        }
-        sung.min(total)
+        sung_chars(&self.words, ms).min(total)
     }
+}
+
+/// How many characters of `words` have been sung at `ms`. See [`Line::sung_chars`].
+pub fn sung_chars(words: &[Word], ms: i64) -> f32 {
+    let mut sung = 0.0;
+    for w in words {
+        if ms < w.start_ms {
+            break;
+        }
+        let len = w.text.trim_end().chars().count() as f32;
+        if ms < w.end_ms {
+            sung += len * (ms - w.start_ms) as f32 / (w.end_ms - w.start_ms) as f32;
+            break;
+        }
+        sung += w.text.chars().count() as f32;
+    }
+    sung
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

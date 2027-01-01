@@ -17,8 +17,8 @@ use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::matching::Fit;
-use crate::model::{Line, Lyrics, Track};
+use crate::matching::{self, Fit};
+use crate::model::{Line, Lyrics, Track, clean};
 
 /// A service that has lyrics.
 #[async_trait]
@@ -43,7 +43,12 @@ pub struct Found {
 
 impl Found {
     /// `None` when there is nothing to show or it is another song.
-    pub fn new(source: &str, lines: Vec<Line>, fit: Fit, length_known: bool) -> Option<Self> {
+    pub fn new(source: &str, mut lines: Vec<Line>, fit: Fit, length_known: bool) -> Option<Self> {
+        for l in &mut lines {
+            clean(&mut l.text);
+            l.words.iter_mut().chain(&mut l.background).for_each(|w| clean(&mut w.text));
+            l.romanized.iter_mut().chain(&mut l.translated).for_each(clean);
+        }
         (!lines.is_empty() && fit != Fit::No).then(|| Self { lyrics: Lyrics { source: source.into(), lines }, fit, length_known })
     }
 }
@@ -79,7 +84,44 @@ pub fn rank(mut found: Vec<Found>, order: &[String], track: &Track) -> Vec<Found
     found
 }
 
+/// The HTTP client sources are given.
+pub fn client() -> Client {
+    Client::builder().user_agent(concat!("lyricflow/", env!("CARGO_PKG_VERSION"))).connect_timeout(Duration::from_secs(5)).build().expect("the system's TLS works")
+}
+
+/// Asks one source for each spelling of the song in turn, until it has something.
+pub(crate) async fn ask(source: &dyn LyricSource, http: &Client, queries: &[Track]) -> anyhow::Result<Vec<Found>> {
+    let all = async {
+        let mut trouble = None;
+        for q in queries {
+            match source.fetch(http, q).await {
+                Ok(f) if !f.is_empty() => return Ok(f),
+                Ok(_) => {}
+                Err(e) => trouble = Some(e),
+            }
+        }
+        trouble.map_or(Ok(vec![]), Err)
+    };
+    let r = tokio::time::timeout(ALL_TIMEOUT, all).await.unwrap_or_else(|_| Err(anyhow::anyhow!("took too long")));
+    r.inspect_err(|e| log::info!("{}: {e:#}", source.name()))
+}
+
+/// Asks the built-in sources once, without an [`Engine`](crate::Engine). Best first. An error
+/// means none of them could be reached.
+pub async fn find(track: &Track) -> anyhow::Result<Vec<Found>> {
+    let (http, sources, queries) = (client(), defaults(), matching::queries(track));
+    let answers = futures_util::future::join_all(sources.iter().map(|s| ask(s.as_ref(), &http, &queries))).await;
+    if answers.iter().all(Result::is_err) {
+        bail!("no lyric source could be reached");
+    }
+    let order: Vec<String> = sources.iter().map(|s| s.name().to_owned()).collect();
+    Ok(rank(answers.into_iter().flatten().flatten().collect(), &order, track))
+}
+
+/// For one request.
 const TIMEOUT: Duration = Duration::from_secs(8);
+/// A source that takes longer, all its requests together, is given up on.
+const ALL_TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// Whether an answer has something in it. Being turned away or a broken server isn't "no".
@@ -166,6 +208,12 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn lyrics_cannot_command_a_terminal() {
+        let l = vec![Line { text: "a\u{1b}[2Jb\u{7}".into(), ..Default::default() }];
+        assert_eq!(Found::new("a", l, Fit::Full(3.0), true).unwrap().lyrics.lines[0].text, "a[2Jb");
+    }
+
+    #[test]
     fn being_turned_away_is_not_a_no() {
         let s = |c| has_answer(StatusCode::from_u16(c).unwrap());
         assert!(s(200).unwrap() && !s(404).unwrap());
@@ -191,13 +239,4 @@ pub(crate) mod tests {
             }
         }
     }
-}
-
-/// The HTTP client sources are given.
-pub fn client() -> Client {
-    Client::builder()
-        .user_agent(concat!("lyricflow/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(5))
-        .build()
-        .expect("the system's TLS works")
 }
