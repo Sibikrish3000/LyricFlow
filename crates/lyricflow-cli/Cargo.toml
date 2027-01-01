@@ -1,0 +1,21 @@
+[package]
+name = "lyricflow-cli"
+description = "Word-by-word lyrics in the terminal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lyricflow"
+path = "src/main.rs"
+
+[dependencies]
+lyricflow-core = { path = "../lyricflow-core" }
+anyhow.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+clap = { version = "4", features = ["derive"] }
+ratatui = "0.30"
+unicode-segmentation = "1"
+unicode-width = "0.2"

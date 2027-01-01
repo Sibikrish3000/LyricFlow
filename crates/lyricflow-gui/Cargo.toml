@@ -1,0 +1,21 @@
+[package]
+name = "lyricflow-gui"
+description = "Word-by-word lyrics floating over the desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+lyricflow-core = { path = "../lyricflow-core" }
+anyhow.workspace = true
+tokio.workspace = true
+# glow rather than wgpu: smaller, quicker to build, and transparent windows work.
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "system_fonts", "accesskit"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std"] }
+raw-window-handle = "0.6"
+tray-icon = { version = "0.29", default-features = false }
