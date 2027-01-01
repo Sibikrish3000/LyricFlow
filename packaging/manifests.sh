@@ -38,6 +38,8 @@ package() {
     cd "lyricflow-\$pkgver-linux-\$CARCH"
     install -Dm755 -t "\$pkgdir/usr/bin" lyricflow lyricflow-gui
     install -Dm644 -t "\$pkgdir/usr/share/applications" lyricflow.desktop
+    install -Dm644 -t "\$pkgdir/usr/share/icons/hicolor/scalable/apps" lyricflow.svg
+    install -Dm644 -t "\$pkgdir/usr/share/icons/hicolor/256x256/apps" lyricflow.png
     install -Dm644 -t "\$pkgdir/usr/share/licenses/\$pkgname" licenses/*
 }
 PKGBUILD

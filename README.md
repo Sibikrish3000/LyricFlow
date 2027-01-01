@@ -1,3 +1,5 @@
+<img src="packaging/icons/lyricflow.svg" width="96" alt="">
+
 # LyricFlow
 
 Word-by-word lyrics for whatever your computer is playing, in the terminal or floating over your desktop. Written in Rust.

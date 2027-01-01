@@ -16,7 +16,8 @@ OutputBaseFilename=lyricflow-{#Version}-windows-x86_64-setup
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ChangesEnvironment=yes
-UninstallDisplayIcon={app}\lyricflow-gui.exe
+SetupIconFile=icons\lyricflow.ico
+UninstallDisplayIcon={app}\lyricflow.ico
 
 [Tasks]
 Name: path; Description: "Add the lyricflow command to PATH"
@@ -26,8 +27,8 @@ Name: startup; Description: "Start the pop-over when I sign in"; Flags: unchecke
 Source: "{#Stage}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
-Name: "{autoprograms}\LyricFlow"; Filename: "{app}\lyricflow-gui.exe"
-Name: "{autostartup}\LyricFlow"; Filename: "{app}\lyricflow-gui.exe"; Tasks: startup
+Name: "{autoprograms}\LyricFlow"; Filename: "{app}\lyricflow-gui.exe"; IconFilename: "{app}\lyricflow.ico"
+Name: "{autostartup}\LyricFlow"; Filename: "{app}\lyricflow-gui.exe"; IconFilename: "{app}\lyricflow.ico"; Tasks: startup
 
 [Registry]
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: path; Check: NotOnPath

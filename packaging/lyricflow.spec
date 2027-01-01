@@ -1,4 +1,4 @@
-# Wraps the built programs. packaging/linux.sh sets version and files.
+# Wraps the built programs. packaging/linux.sh sets version and staged (not "files": that would replace the %%files heading).
 %global debug_package %{nil}
 %global __os_install_post %{nil}
 
@@ -24,10 +24,12 @@ Requires: libfontconfig.so.1()(64bit)
 A terminal app and a floating pop-over that follow your media player.
 
 %install
-cp -a %{files}/. %{buildroot}/
+cp -a %{staged}/. %{buildroot}/
 
 %files
 /usr/bin/lyricflow
 /usr/bin/lyricflow-gui
 /usr/share/applications/lyricflow.desktop
+/usr/share/icons/hicolor/scalable/apps/lyricflow.svg
+/usr/share/icons/hicolor/256x256/apps/lyricflow.png
 /usr/share/doc/lyricflow

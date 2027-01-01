@@ -18,6 +18,9 @@ files=$stage/files
 mkdir -p "$files/usr/bin" "$files/usr/share/applications" "$files/usr/share/doc/lyricflow"
 install -m 755 "$bin/lyricflow" "$bin/lyricflow-gui" "$files/usr/bin/"
 install -m 644 packaging/lyricflow.desktop "$files/usr/share/applications/"
+icons=usr/share/icons/hicolor
+install -Dm 644 packaging/icons/lyricflow.svg "$files/$icons/scalable/apps/lyricflow.svg"
+install -Dm 644 packaging/icons/lyricflow.png "$files/$icons/256x256/apps/lyricflow.png"
 install -m 644 "$stage"/licenses/* "$files/usr/share/doc/lyricflow/"
 
 cp -a "$files" "$stage/deb"
@@ -39,10 +42,10 @@ dpkg-deb --build --root-owner-group "$stage/deb" "$out/lyricflow_${version}_$arc
 if command -v rpmbuild >/dev/null; then
     rpmbuild -bb --quiet --define "_topdir $stage/rpm" --define "_rpmdir $out" \
         --define '_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm' \
-        --define "version $version" --define "files $files" packaging/lyricflow.spec
+        --define "version $version" --define "staged $files" packaging/lyricflow.spec
 fi
 
 mkdir -p "$stage/$name"
-cp "$bin/lyricflow" "$bin/lyricflow-gui" packaging/lyricflow.desktop "$stage/$name/"
+cp "$bin/lyricflow" "$bin/lyricflow-gui" packaging/lyricflow.desktop packaging/icons/lyricflow.svg packaging/icons/lyricflow.png "$stage/$name/"
 cp -r "$stage/licenses" "$stage/$name/"
 tar -czf "$out/$name.tar.gz" -C "$stage" "$name"

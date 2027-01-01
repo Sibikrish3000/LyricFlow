@@ -11,6 +11,7 @@ app=$stage/LyricFlow.app/Contents
 mkdir -p "$app/MacOS" "$out"
 cp "$bin/lyricflow-gui" "$bin/lyricflow" "$app/MacOS/"
 notices "$app/Resources/licenses"
+cp packaging/icons/lyricflow.icns "$app/Resources/"
 ln -s /Applications "$stage/Applications"
 cat >"$app/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -19,6 +20,7 @@ cat >"$app/Info.plist" <<PLIST
     <key>CFBundleName</key><string>LyricFlow</string>
     <key>CFBundleIdentifier</key><string>io.github.sibikrish3000.lyricflow</string>
     <key>CFBundleExecutable</key><string>lyricflow-gui</string>
+    <key>CFBundleIconFile</key><string>lyricflow</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$version</string>
     <key>CFBundleVersion</key><string>$version</string>

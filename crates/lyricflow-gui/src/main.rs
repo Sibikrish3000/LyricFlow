@@ -15,7 +15,7 @@ mod tray;
 #[cfg(target_os = "linux")]
 mod x11;
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Sense, Vec2, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
@@ -131,6 +131,7 @@ fn main() -> anyhow::Result<()> {
     let only_settings = options.settings_window;
     let viewport = ViewportBuilder::default()
         .with_title("LyricFlow")
+        .with_icon(icon())
         .with_decorations(false)
         .with_transparent(true)
         .with_has_shadow(false)
@@ -553,8 +554,16 @@ impl eframe::App for App {
     }
 }
 
+fn icon() -> Arc<egui::IconData> {
+    static ICON: LazyLock<Arc<egui::IconData>> = LazyLock::new(|| {
+        let png = include_bytes!("../../../packaging/icons/lyricflow.png");
+        Arc::new(eframe::icon_data::from_png_bytes(png).expect("our own png"))
+    });
+    ICON.clone()
+}
+
 fn settings_viewport() -> ViewportBuilder {
-    ViewportBuilder::default().with_title("LyricFlow Settings").with_inner_size([760.0, 600.0]).with_min_inner_size([620.0, 420.0])
+    ViewportBuilder::default().with_title("LyricFlow Settings").with_icon(icon()).with_inner_size([760.0, 600.0]).with_min_inner_size([620.0, 420.0])
 }
 
 /// Being asked to stop from a terminal.

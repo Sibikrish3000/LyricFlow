@@ -84,7 +84,7 @@ jobs:
         run: |
           . packaging/notices.sh
           mkdir -p dist stage
-          cp target/release/lyricflow.exe target/release/lyricflow-gui.exe stage/
+          cp target/release/lyricflow.exe target/release/lyricflow-gui.exe packaging/icons/lyricflow.ico stage/
           notices stage/licenses
       - name: Make the zip and the installer
         if: runner.os == 'Windows'
