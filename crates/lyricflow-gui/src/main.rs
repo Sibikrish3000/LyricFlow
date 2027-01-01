@@ -5,6 +5,8 @@
 
 mod control;
 mod fonts;
+#[cfg(target_os = "linux")]
+mod layer;
 #[cfg(target_os = "macos")]
 mod mac;
 mod overlay;
@@ -27,19 +29,44 @@ const CHECK_SCREENS: Duration = Duration::from_secs(3);
 /// The strip at the right edge that changes the width.
 const GRIP: f32 = 14.0;
 
-const USAGE: &str = "Usage: lyricflow-gui [--settings | --quit]
+const USAGE: &str = "Usage: lyricflow-gui [--settings | --quit] [--backend window|layer]
   --settings  open the settings, starting LyricFlow if it isn't running
-  --quit      stop the running one";
+  --quit      stop the running one
+  --backend   Linux: how the pop-over is put on screen. Chosen for you without it";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Backend {
+    Window,
+    Layer,
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct Options {
+    request: Option<control::Request>,
+    backend: Option<Backend>,
+    /// Only the settings window, for a pop-over that can't open windows of its own.
+    settings_window: Option<settings::Page>,
+}
 
 /// What was asked for on the command line.
-fn asked(args: impl Iterator<Item = String>) -> anyhow::Result<Option<control::Request>> {
-    let mut asked = None;
-    for a in args {
-        asked = Some(match a.as_str() {
-            "--settings" => control::Request::Settings,
-            "--quit" => control::Request::Quit,
+fn asked(mut args: impl Iterator<Item = String>) -> anyhow::Result<Options> {
+    let mut asked = Options::default();
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--settings" => asked.request = Some(control::Request::Settings),
+            "--quit" => asked.request = Some(control::Request::Quit),
+            "--backend" => {
+                asked.backend = Some(match args.next().as_deref() {
+                    Some("window") => Backend::Window,
+                    Some("layer") => Backend::Layer,
+                    _ => anyhow::bail!("--backend takes window or layer\n{USAGE}"),
+                })
+            }
+            // Not for people: how a layer-surface pop-over starts its settings.
+            "--settings-window" => asked.settings_window = Some(settings::Page::Display),
+            "--settings-window=language" => asked.settings_window = Some(settings::Page::Language),
             _ => anyhow::bail!("unknown option {a}\n{USAGE}"),
-        });
+        }
     }
     Ok(asked)
 }
@@ -62,30 +89,46 @@ fn main() -> anyhow::Result<()> {
         println!("{USAGE}");
         return Ok(());
     }
-    let asked = asked(std::env::args().skip(1))?;
+    let options = asked(std::env::args().skip(1))?;
     // Without a Dock icon it is easy to start it twice.
     let path = Settings::default_path()?;
     let dir = path.parent().expect("it is in a folder").to_path_buf();
     std::fs::create_dir_all(&dir)?;
-    let running = std::fs::File::create(path.with_file_name("gui.lock"))?;
+    // The settings process of a layer pop-over runs beside it.
+    let running = std::fs::File::create(path.with_file_name(if options.settings_window.is_some() { "gui-settings.lock" } else { "gui.lock" }))?;
     if running.try_lock().is_err() {
-        match asked {
+        match options.request {
             Some(request) => return Ok(control::send(&dir, request)?),
             None => anyhow::bail!("lyricflow-gui is already running. Open its settings with --settings"),
         }
     }
-    if asked == Some(control::Request::Quit) {
+    if options.request == Some(control::Request::Quit) {
         println!("lyricflow-gui isn't running");
         return Ok(());
     }
     // One left over from before isn't for this run.
-    control::take(&dir);
+    if options.settings_window.is_none() {
+        control::take(&dir);
+    }
 
     let runtime = tokio::runtime::Runtime::new()?;
     let engine = {
         let _inside = runtime.enter();
         Engine::builder().start()?
     };
+    let open_settings = options.request == Some(control::Request::Settings);
+    #[cfg(target_os = "linux")]
+    if options.settings_window.is_none() {
+        let wanted = options.backend.unwrap_or_else(|| if layer::available() { Backend::Layer } else { Backend::Window });
+        if wanted == Backend::Layer {
+            return layer::run(engine, runtime.handle(), dir, open_settings);
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    if options.backend == Some(Backend::Layer) {
+        anyhow::bail!("layer surfaces are a Wayland thing: leave out --backend");
+    }
+    let only_settings = options.settings_window;
     let viewport = ViewportBuilder::default()
         .with_title("LyricFlow")
         .with_decorations(false)
@@ -98,7 +141,11 @@ fn main() -> anyhow::Result<()> {
         .with_taskbar(false)
         .with_mouse_passthrough(true)
         .with_inner_size([720.0, 160.0]);
-    let options = eframe::NativeOptions {
+    let viewport = match only_settings {
+        Some(_) => settings_viewport(),
+        None => viewport,
+    };
+    let native = eframe::NativeOptions {
         viewport,
         persist_window: false,
         #[cfg(target_os = "macos")]
@@ -117,15 +164,19 @@ fn main() -> anyhow::Result<()> {
         ..Default::default()
     };
     let handle = runtime.handle().clone();
-    let open_settings = asked == Some(control::Request::Settings);
     let app: eframe::AppCreator = Box::new(move |cc| {
-        let mut app = App::new(cc, engine, &handle, dir)?;
+        let mut app = App::build(&cc.egui_ctx, engine, &handle, dir, only_settings)?;
+        app.window = cc.winit_window().cloned();
+        #[cfg(target_os = "macos")]
+        if let Some(w) = &app.window {
+            mac::float(w);
+        }
         if open_settings {
             app.open(settings::Page::Display);
         }
         Ok(Box::new(app))
     });
-    eframe::run_native("lyricflow-gui", options, app).map_err(|e| anyhow::anyhow!("{e}"))
+    eframe::run_native("lyricflow-gui", native, app).map_err(|e| anyhow::anyhow!("{e}"))
 }
 
 struct App {
@@ -150,15 +201,23 @@ struct App {
     requests: std::sync::mpsc::Receiver<control::Request>,
     /// Whether windows can be see-through. Only plain X11 can say no.
     composited: bool,
+    /// Set for a layer surface, which can't open windows: the settings run as another process.
+    apart: Option<Option<std::process::Child>>,
+    /// This process is that other one: it shows only the settings.
+    only_settings: Option<settings::Page>,
+    monitors: Vec<String>,
+    /// Read by the layer surface, which has no window to close.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    closing: bool,
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>, engine: Engine, runtime: &tokio::runtime::Handle, dir: std::path::PathBuf) -> anyhow::Result<Self> {
+    fn build(egui: &egui::Context, engine: Engine, runtime: &tokio::runtime::Handle, dir: std::path::PathBuf, only_settings: Option<settings::Page>) -> anyhow::Result<Self> {
         let state = engine.state();
         let settings = state.borrow().settings.clone();
         let mut fonts = fonts::System::load();
-        cc.egui_ctx.set_fonts(fonts.definitions(settings.overlay.font.as_deref()));
-        let (ctx, mut changes) = (cc.egui_ctx.clone(), engine.state());
+        egui.set_fonts(fonts.definitions(settings.overlay.font.as_deref()));
+        let (ctx, mut changes) = (egui.clone(), engine.state());
         runtime.spawn(async move {
             while changes.changed().await.is_ok() {
                 changes.borrow_and_update();
@@ -166,18 +225,18 @@ impl App {
             }
         });
         // Closing properly also stops the helper.
-        let ctx = cc.egui_ctx.clone();
+        let ctx = egui.clone();
         runtime.spawn(async move {
             stopped().await;
             ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
         });
-        #[cfg(target_os = "macos")]
-        if let Some(w) = cc.winit_window() {
-            mac::float(w);
-        }
         let (asks, requests) = std::sync::mpsc::channel();
-        let ctx = cc.egui_ctx.clone();
+        let ctx = egui.clone();
+        let pop_over = only_settings.is_none();
         runtime.spawn(async move {
+            if !pop_over {
+                return;
+            }
             loop {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 if let Some(request) = control::take(&dir) {
@@ -188,7 +247,7 @@ impl App {
                 }
             }
         });
-        let menu = tray::Menu::new(&cc.egui_ctx, runtime).inspect_err(|e| eprintln!("lyricflow-gui: no tray icon: {e:#}")).ok();
+        let menu = pop_over.then(|| tray::Menu::new(egui, runtime).inspect_err(|e| eprintln!("lyricflow-gui: no tray icon: {e:#}")).ok()).flatten();
         Ok(Self {
             engine,
             state,
@@ -198,7 +257,7 @@ impl App {
             draft_changed: None,
             settings: None,
             settings_focused: false,
-            window: cc.winit_window().cloned(),
+            window: None,
             screens_checked: None,
             size: Vec2::ZERO,
             passthrough: true,
@@ -210,6 +269,10 @@ impl App {
             composited: x11::composited(),
             #[cfg(not(target_os = "linux"))]
             composited: true,
+            apart: None,
+            only_settings,
+            monitors: vec![],
+            closing: false,
         })
     }
 
@@ -264,8 +327,58 @@ impl App {
     }
 
     fn open(&mut self, page: settings::Page) {
-        self.settings = Some(page);
-        self.settings_focused = false;
+        if self.apart.is_none() {
+            self.settings = Some(page);
+            self.settings_focused = false;
+            return;
+        }
+        if self.settings_apart() {
+            return;
+        }
+        let arg = if page == settings::Page::Language { "--settings-window=language" } else { "--settings-window" };
+        match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(arg).spawn()) {
+            Ok(child) => self.apart = Some(Some(child)),
+            Err(e) => eprintln!("lyricflow-gui: can't open the settings: {e}"),
+        }
+    }
+
+    /// Whether the settings process is running.
+    fn settings_apart(&mut self) -> bool {
+        match &mut self.apart {
+            Some(Some(child)) => matches!(child.try_wait(), Ok(None)),
+            _ => false,
+        }
+    }
+
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn close_settings(&mut self) {
+        if let Some(Some(child)) = &mut self.apart {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    /// The whole window of the settings process.
+    fn settings_alone(&mut self, ui: &mut egui::Ui, s: &State, page: settings::Page) {
+        let ctx = ui.ctx().clone();
+        if self.monitors.is_empty() {
+            self.monitors = self.window.iter().flat_map(|w| w.available_monitors()).filter_map(|m| m.name()).collect();
+            // Some compositors have one listed twice.
+            self.monitors.sort();
+            self.monitors.dedup();
+        }
+        let before = self.draft.clone();
+        let mut page = page;
+        settings::show(ui, &mut page, &mut self.draft, s, &self.font_names, &self.monitors, |c| self.engine.send(c));
+        self.only_settings = Some(page);
+        self.save_settings(&ctx, &before);
+        // Closing ends the process, so a change still waiting is saved now.
+        if ctx.input(|i| i.viewport().close_requested()) && self.draft != self.seen {
+            let (seen, draft) = (self.seen.clone(), self.draft.clone());
+            if let Err(e) = Settings::default_path().and_then(|p| Settings::update(&p, |s| merge(s, &seen, &draft))) {
+                eprintln!("lyricflow-gui: the last change wasn't saved: {e:#}");
+            }
+        }
     }
 
     /// Puts the overlay where it was left, or back on a screen if that one is gone.
@@ -343,9 +456,8 @@ impl App {
     fn settings_window(&mut self, ctx: &egui::Context, s: &State) {
         let Some(mut page) = self.settings else { return };
         let id = ViewportId::from_hash_of("settings");
-        let window = ViewportBuilder::default().with_title("LyricFlow Settings").with_inner_size([760.0, 600.0]).with_min_inner_size([620.0, 420.0]);
-        let closed = ctx.show_viewport_immediate(id, window, |ui, _| {
-            settings::show(ui, &mut page, &mut self.draft, s, &self.font_names, |c| self.engine.send(c));
+        let closed = ctx.show_viewport_immediate(id, settings_viewport(), |ui, _| {
+            settings::show(ui, &mut page, &mut self.draft, s, &self.font_names, &[], |c| self.engine.send(c));
             ui.input(|i| i.viewport().close_requested())
         });
         if !self.settings_focused {
@@ -356,8 +468,9 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+impl App {
+    /// What happens whether or not anything is drawn.
+    fn tick(&mut self, ctx: &egui::Context) {
         let s = self.state.borrow_and_update().clone();
         self.sync_settings(&s);
         let before = self.draft.clone();
@@ -365,9 +478,12 @@ impl eframe::App for App {
         self.save_settings(ctx, &before);
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+    fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let s = self.state.borrow().clone();
+        if let Some(page) = self.only_settings {
+            return self.settings_alone(ui, &s, page);
+        }
         let before = self.draft.clone();
         let now = now_ms();
 
@@ -376,7 +492,11 @@ impl eframe::App for App {
             ctx.set_fonts(fonts::System::load().definitions(self.font.as_deref()));
         }
         // While settings are open it always shows, so that it can be placed.
-        let placing = self.settings.is_some();
+        let placing = self.settings.is_some() || self.settings_apart();
+        if placing && self.apart.is_some() {
+            // Nothing else says when that process has ended.
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
         let asking = s.status == Status::NeedsPermission && self.draft.overlay.visible;
         let shown = overlay::visible(&s, &self.draft.overlay, placing);
         // A hidden window would stop egui, settings included. So it stays, empty, and
@@ -417,10 +537,24 @@ impl eframe::App for App {
         self.settings_window(&ctx, &s);
         self.save_settings(&ctx, &before);
     }
+}
+
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.tick(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        self.draw(ui);
+    }
 
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
         [0.0; 4]
     }
+}
+
+fn settings_viewport() -> ViewportBuilder {
+    ViewportBuilder::default().with_title("LyricFlow Settings").with_inner_size([760.0, 600.0]).with_min_inner_size([620.0, 420.0])
 }
 
 /// Being asked to stop from a terminal.
@@ -460,8 +594,10 @@ mod tests {
     #[test]
     fn options_are_understood() {
         let ask = |a: &[&str]| asked(a.iter().map(|a| a.to_string()));
-        assert_eq!(ask(&[]).unwrap(), None);
-        assert_eq!(ask(&["--quit"]).unwrap(), Some(control::Request::Quit));
+        assert_eq!(ask(&[]).unwrap(), Options::default());
+        assert_eq!(ask(&["--quit"]).unwrap().request, Some(control::Request::Quit));
+        assert_eq!(ask(&["--backend", "layer", "--settings"]).unwrap().backend, Some(Backend::Layer));
+        assert!(ask(&["--backend", "wall"]).is_err());
         assert!(ask(&["--help-me"]).is_err());
     }
 

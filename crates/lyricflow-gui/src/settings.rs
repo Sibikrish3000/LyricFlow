@@ -17,7 +17,7 @@ pub enum Page {
 
 const PAGES: [(Page, &str); 5] = [(Page::Display, "Display"), (Page::Lyrics, "Lyrics"), (Page::Language, "Language"), (Page::Apps, "Apps"), (Page::About, "About")];
 
-pub fn show(ui: &mut Ui, page: &mut Page, draft: &mut Settings, s: &State, fonts: &[String], send: impl Fn(Command)) {
+pub fn show(ui: &mut Ui, page: &mut Page, draft: &mut Settings, s: &State, fonts: &[String], monitors: &[String], send: impl Fn(Command)) {
     Panel::left("pages").exact_size(150.0).resizable(false).show(ui, |ui| {
         ui.add_space(12.0);
         for (p, name) in PAGES {
@@ -38,7 +38,7 @@ pub fn show(ui: &mut Ui, page: &mut Page, draft: &mut Settings, s: &State, fonts
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.add_space(8.0);
             match page {
-                Page::Display => display(ui, draft, fonts),
+                Page::Display => display(ui, draft, fonts, monitors),
                 Page::Lyrics => lyrics(ui, draft),
                 Page::Language => language(ui, draft),
                 Page::Apps => apps(ui, draft),
@@ -76,9 +76,20 @@ fn preview(ui: &mut Ui, draft: &Settings) {
     ui.ctx().request_repaint();
 }
 
-fn display(ui: &mut Ui, draft: &mut Settings, fonts: &[String]) {
+fn display(ui: &mut Ui, draft: &mut Settings, fonts: &[String], monitors: &[String]) {
     let o = &mut draft.overlay;
     Grid::new("display").num_columns(2).spacing([24.0, 10.0]).show(ui, |ui| {
+        // Only where the pop-over can't simply be dragged to another one.
+        if monitors.len() > 1 {
+            ui.label("Monitor");
+            ComboBox::from_id_salt("monitor").width(240.0).selected_text(o.monitor.as_deref().unwrap_or("Any")).show_ui(ui, |ui| {
+                ui.selectable_value(&mut o.monitor, None, "Any");
+                for m in monitors {
+                    ui.selectable_value(&mut o.monitor, Some(m.clone()), m);
+                }
+            });
+            ui.end_row();
+        }
         ui.label("Font");
         ComboBox::from_id_salt("font").width(240.0).selected_text(o.font.as_deref().unwrap_or("Standard")).show_ui(ui, |ui| {
             ui.selectable_value(&mut o.font, None, "Standard");
@@ -230,7 +241,8 @@ mod tests {
         for (mut page, _) in PAGES {
             for _ in 0..2 {
                 let input = RawInput { screen_rect: Some(Rect::from_min_size(Default::default(), vec2(760.0, 600.0))), ..Default::default() };
-                let mut out = ctx.run_ui(input, |ui| show(ui, &mut page, &mut draft, &State::default(), &["Font".into()], |_| panic!("nothing was pressed")));
+                let mut out = ctx
+                    .run_ui(input, |ui| show(ui, &mut page, &mut draft, &State::default(), &["Font".into()], &["DP-1".into(), "DP-2".into()], |_| panic!("nothing was pressed")));
                 out.textures_delta.clear();
             }
         }

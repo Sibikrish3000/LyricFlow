@@ -105,6 +105,8 @@ pub struct Overlay {
     pub locked: bool,
     /// Top left corner, in points.
     pub position: Option<[f32; 2]>,
+    /// The monitor for a Wayland layer surface, which belongs to one. Any when `None`.
+    pub monitor: Option<String>,
     pub width: f32,
     pub font: Option<String>,
     pub font_size: f32,
@@ -123,6 +125,7 @@ impl Default for Overlay {
             visible: true,
             locked: false,
             position: None,
+            monitor: None,
             width: 720.0,
             font: None,
             font_size: 30.0,

@@ -20,9 +20,17 @@ sleep 20
 
 where() { xdotool getwindowgeometry "$win" | tr '\n' ' '; echo; }
 saved() { grep -E '^(position|locked)' "$HOME/.config/lyricflow/settings.toml" | tr '\n' ' '; echo; }
+# Processor use of the pop-over over ten seconds, in percent of one core.
+busy() {
+    pid=$(pgrep -x -o lyricflow-gui)
+    before=$(awk '{print $14 + $15}' "/proc/$pid/stat")
+    sleep 10
+    echo "$1: $((($(awk '{print $14 + $15}' "/proc/$pid/stat") - before) * 10 / $(getconf CLK_TCK)))%"
+}
 win=$(xdotool search --name '^LyricFlow$' | head -1)
 echo "window: $(where)"
 import -window root "$out/1-shown.png"
+busy "processor, shown"
 
 eval "$(xdotool getwindowgeometry --shell "$win")"
 x=$((X + WIDTH / 3)) y=$((Y + HEIGHT / 2))
